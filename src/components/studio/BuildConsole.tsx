@@ -1,6 +1,19 @@
-import { useRef, useEffect } from 'react'
+import { useRef, useEffect, useState } from 'react'
 import { useStudioStore } from '../../stores/studioStore'
-import { X, Trash2, Terminal } from 'lucide-react'
+import {
+  X,
+  Trash2,
+  Terminal,
+  Copy,
+  Check,
+  RotateCw,
+  Download,
+  ExternalLink,
+  Cpu,
+  AlertCircle,
+  CheckCircle2,
+  Loader2,
+} from 'lucide-react'
 import type { BuildLogEntry } from '../../types'
 
 const LEVEL_STYLES: Record<BuildLogEntry['level'], string> = {
@@ -20,33 +33,143 @@ const LEVEL_PREFIX: Record<BuildLogEntry['level'], string> = {
 }
 
 export function BuildConsole() {
-  const { buildLogs, clearBuild, toggleConsolePanel } = useStudioStore()
+  const {
+    buildLogs,
+    buildStatus,
+    buildStage,
+    selectedBoard,
+    artifacts,
+    workflowUrl,
+    compileFirmware,
+    clearBuild,
+    toggleConsolePanel,
+  } = useStudioStore()
+
   const bottomRef = useRef<HTMLDivElement>(null)
+  const [copied, setCopied] = useState(false)
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
   }, [buildLogs])
 
+  const handleCopyLogs = async () => {
+    if (buildLogs.length === 0) return
+    const formatted = buildLogs
+      .map(
+        (l) =>
+          `${l.timestamp.toLocaleTimeString('en', { hour12: false })} ${LEVEL_PREFIX[l.level]} ${l.message}`
+      )
+      .join('\n')
+
+    try {
+      await navigator.clipboard.writeText(formatted)
+      setCopied(true)
+      setTimeout(() => setCopied(false), 2000)
+    } catch {
+      // Fallback
+    }
+  }
+
+  const isBuilding = buildStatus === 'compiling' || buildStatus === 'queued'
+
   return (
     <div className="flex flex-col h-full bg-forge-navy">
-      {/* Console header */}
-      <div className="flex items-center justify-between px-3 py-1.5 border-b border-forge-border bg-forge-navy-light flex-shrink-0">
-        <div className="flex items-center gap-2">
-          <Terminal size={12} className="text-forge-accent" />
-          <span className="text-xs font-mono font-medium text-forge-text-dim">Build Console</span>
-          <span className="text-xs text-forge-text-dim">({buildLogs.length} entries)</span>
+      {/* Console toolbar */}
+      <div className="flex items-center justify-between px-3 py-1.5 border-b border-forge-border bg-forge-navy-light flex-shrink-0 flex-wrap gap-2">
+        {/* Left: Title & Stage */}
+        <div className="flex items-center gap-2 flex-wrap">
+          <Terminal size={13} className="text-forge-accent" />
+          <span className="text-xs font-mono font-medium text-forge-text-bright">Build Console</span>
+
+          {selectedBoard && (
+            <span className="text-[11px] text-forge-text-dim hidden md:inline-flex items-center gap-1 font-mono">
+              <Cpu size={10} />
+              {selectedBoard.name} ({selectedBoard.fqbn})
+            </span>
+          )}
+
+          {/* Active Stage Indicator */}
+          {buildStatus !== 'idle' && (
+            <span
+              className={`text-[10px] font-mono uppercase px-2 py-0.5 rounded-full border flex items-center gap-1 ${
+                buildStatus === 'success'
+                  ? 'bg-forge-accent/10 border-forge-accent/30 text-forge-accent'
+                  : buildStatus === 'failure'
+                  ? 'bg-red-500/10 border-red-500/30 text-red-400'
+                  : 'bg-blue-500/10 border-blue-500/30 text-blue-400'
+              }`}
+            >
+              {isBuilding && <Loader2 size={10} className="animate-spin" />}
+              {buildStatus === 'success' && <CheckCircle2 size={10} />}
+              {buildStatus === 'failure' && <AlertCircle size={10} />}
+              {buildStage}
+            </span>
+          )}
         </div>
-        <div className="flex items-center gap-1">
+
+        {/* Right: Actions */}
+        <div className="flex items-center gap-1.5 ml-auto">
+          {/* Artifact Download button if available */}
+          {artifacts.length > 0 && (
+            <a
+              href={artifacts[0].downloadUrl}
+              download={artifacts[0].filename}
+              className="flex items-center gap-1 btn-primary py-1 px-2.5 text-xs text-forge-bg font-semibold"
+            >
+              <Download size={11} />
+              <span>Download Firmware ({Math.round(artifacts[0].size / 1024)} KB)</span>
+            </a>
+          )}
+
+          {/* Workflow Run link if available */}
+          {workflowUrl && (
+            <a
+              href={workflowUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              title="View GitHub Actions Run"
+              className="btn-ghost p-1 text-forge-text-dim hover:text-forge-accent flex items-center gap-1 text-xs"
+            >
+              <ExternalLink size={12} />
+              <span className="hidden sm:inline">Runner Log</span>
+            </a>
+          )}
+
+          {/* Retry on failure */}
+          {buildStatus === 'failure' && (
+            <button
+              onClick={() => compileFirmware()}
+              className="btn-secondary py-0.5 px-2 text-xs flex items-center gap-1"
+              title="Retry compilation"
+            >
+              <RotateCw size={11} />
+              <span>Retry</span>
+            </button>
+          )}
+
+          {/* Copy Logs */}
+          <button
+            onClick={handleCopyLogs}
+            disabled={buildLogs.length === 0}
+            className="btn-ghost p-1 text-forge-text-dim hover:text-forge-text disabled:opacity-30"
+            title={copied ? 'Copied!' : 'Copy console logs'}
+          >
+            {copied ? <Check size={12} className="text-forge-accent" /> : <Copy size={12} />}
+          </button>
+
+          {/* Clear Console */}
           <button
             onClick={clearBuild}
-            className="btn-ghost p-1"
+            className="btn-ghost p-1 text-forge-text-dim hover:text-forge-text"
             title="Clear console"
           >
             <Trash2 size={12} />
           </button>
+
+          {/* Close Panel */}
           <button
             onClick={toggleConsolePanel}
-            className="btn-ghost p-1"
+            className="btn-ghost p-1 text-forge-text-dim hover:text-forge-text"
             title="Close console"
           >
             <X size={12} />
@@ -54,22 +177,31 @@ export function BuildConsole() {
         </div>
       </div>
 
-      {/* Console output */}
-      <div className="flex-1 overflow-y-auto p-3 font-mono text-xs space-y-0.5">
+      {/* Console output stream */}
+      <div className="flex-1 overflow-y-auto p-3 font-mono text-xs space-y-0.5 select-text">
         {buildLogs.length === 0 ? (
-          <div className="text-forge-text-dim italic">
-            {`// Console output will appear here when you compile`}
+          <div className="text-forge-text-dim italic leading-relaxed">
+            // Real compiler logs will stream here during compilation.
+            <br />
+            // Select a verified board above and click &quot;Compile Firmware&quot;.
           </div>
         ) : (
           buildLogs.map((entry) => (
-            <div key={entry.id} className="flex items-start gap-2">
-              <span className="text-forge-text-dim flex-shrink-0 select-none">
-                {entry.timestamp.toLocaleTimeString('en', { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+            <div key={entry.id} className="flex items-start gap-2 leading-relaxed">
+              <span className="text-forge-text-dim flex-shrink-0 select-none opacity-60">
+                {entry.timestamp.toLocaleTimeString('en', {
+                  hour12: false,
+                  hour: '2-digit',
+                  minute: '2-digit',
+                  second: '2-digit',
+                })}
               </span>
-              <span className={`flex-shrink-0 select-none ${LEVEL_STYLES[entry.level]}`}>
+              <span className={`flex-shrink-0 select-none font-semibold ${LEVEL_STYLES[entry.level]}`}>
                 {LEVEL_PREFIX[entry.level]}
               </span>
-              <span className={LEVEL_STYLES[entry.level]}>{entry.message}</span>
+              <span className={`whitespace-pre-wrap break-all ${LEVEL_STYLES[entry.level]}`}>
+                {entry.message}
+              </span>
             </div>
           ))
         )}

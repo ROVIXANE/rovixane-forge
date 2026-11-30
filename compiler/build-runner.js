@@ -1,0 +1,290 @@
+#!/usr/bin/env node
+
+/**
+ * Rovixane Forge — Isolated Build Runner
+ * 
+ * Executes Arduino CLI compilation inside GitHub Actions runner or isolated container.
+ * Security: Untrusted code is isolated in temporary directories.
+ * Output: Real binaries (.bin), manifest.json, and flash instructions.
+ */
+
+import fs from 'node:fs'
+import path from 'node:path'
+import crypto from 'node:crypto'
+import { execSync, spawnSync } from 'node:child_process'
+
+const CORE_URLS = {
+  ESP8266: 'https://arduino.esp8266.com/stable/package_esp8266com_index.json',
+  ESP32: 'https://espressif.github.io/arduino-esp32/package_esp32_index.json',
+}
+
+function log(level, message) {
+  const ts = new Date().toISOString().substring(11, 19)
+  const tag = `[${level.toUpperCase()}]`.padEnd(6)
+  console.log(`${ts} ${tag} ${message}`)
+}
+
+function computeSha256(filePath) {
+  const buffer = fs.readFileSync(filePath)
+  return crypto.createHash('sha256').update(buffer).digest('hex')
+}
+
+async function run() {
+  log('info', '━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━')
+  log('info', '  Rovixane Forge — Firmware Compilation Engine')
+  log('info', '━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━')
+
+  // 1. Locate and parse build payload
+  const payloadPath = process.env.BUILD_PAYLOAD_FILE || process.argv[2]
+  if (!payloadPath || !fs.existsSync(payloadPath)) {
+    log('error', `Build payload file not found: ${payloadPath || '(none specified)'}`)
+    process.exit(1)
+  }
+
+  let request
+  try {
+    const raw = fs.readFileSync(payloadPath, 'utf8')
+    request = JSON.parse(raw)
+  } catch (err) {
+    log('error', `Malformed JSON in build payload: ${err.message}`)
+    process.exit(1)
+  }
+
+  const { buildId, boardId, fqbn, files, libraries } = request
+  log('info', `Build ID:     ${buildId}`)
+  log('info', `Target Board: ${boardId}`)
+  log('info', `Target FQBN:  ${fqbn}`)
+
+  // 2. Determine architecture and family
+  const family = fqbn.startsWith('esp8266:') ? 'ESP8266' : 'ESP32'
+  const packageArch = family === 'ESP8266' ? 'esp8266:esp8266' : 'esp32:esp32'
+  const indexUrl = CORE_URLS[family]
+
+  // 3. Verify Arduino CLI is available
+  try {
+    const cliVersion = execSync('arduino-cli version', { encoding: 'utf8' }).trim()
+    log('info', `Compiler:     ${cliVersion}`)
+  } catch (err) {
+    log('error', 'arduino-cli is not installed or not in PATH')
+    process.exit(1)
+  }
+
+  // 4. Setup working directory and sketch files
+  const workDir = path.resolve(process.cwd(), `build-${buildId}`)
+  const sketchDir = path.join(workDir, 'sketch')
+  const outputDir = path.join(workDir, 'output')
+  const buildTempDir = path.join(workDir, 'temp')
+
+  fs.mkdirSync(sketchDir, { recursive: true })
+  fs.mkdirSync(outputDir, { recursive: true })
+  fs.mkdirSync(buildTempDir, { recursive: true })
+
+  // Find primary ino file name to name the directory appropriately if needed
+  const primaryIno = files.find((f) => f.name.endsWith('.ino'))
+  if (!primaryIno) {
+    log('error', 'No .ino file found in project')
+    process.exit(1)
+  }
+
+  log('info', `Writing ${files.length} project source file(s)...`)
+  for (const file of files) {
+    // Sanity check for path traversal
+    const safeName = path.basename(file.name)
+    const targetPath = path.join(sketchDir, safeName)
+    fs.writeFileSync(targetPath, file.content, 'utf8')
+    log('debug', `  -> ${safeName} (${file.content.length} bytes)`)
+  }
+
+  // 5. Verify / Install required Arduino core
+  log('info', `Verifying Arduino Core for ${family} (${packageArch})...`)
+  const coreList = execSync('arduino-cli core list', { encoding: 'utf8' })
+
+  if (!coreList.includes(packageArch.split(':')[0])) {
+    log('info', `Core ${packageArch} not present. Installing from ${indexUrl}...`)
+    execSync(`arduino-cli core update-index --additional-urls "${indexUrl}"`, { stdio: 'inherit' })
+    execSync(`arduino-cli core install ${packageArch} --additional-urls "${indexUrl}"`, { stdio: 'inherit' })
+  } else {
+    log('info', `Core ${packageArch} is already installed.`)
+  }
+
+  // 6. Verify FQBN against installed core
+  log('info', `Verifying target FQBN "${fqbn}" against installed definitions...`)
+  try {
+    const boardCheck = execSync(`arduino-cli board details --fqbn "${fqbn}"`, { encoding: 'utf8' })
+    const boardNameMatch = boardCheck.match(/^Board name:\s+(.+)$/m)
+    const detectedName = boardNameMatch ? boardNameMatch[1].trim() : boardId
+    log('info', `Recognized board: ${detectedName}`)
+  } catch (err) {
+    log('error', `FQBN "${fqbn}" is not recognized by the installed ${family} core!`)
+    process.exit(1)
+  }
+
+  // 7. Install requested libraries if any
+  if (libraries && libraries.length > 0) {
+    log('info', `Resolving ${libraries.length} requested library dependencies...`)
+    for (const lib of libraries) {
+      log('info', `  Installing library: "${lib}"...`)
+      try {
+        execSync(`arduino-cli lib install "${lib}"`, { stdio: 'inherit' })
+      } catch (err) {
+        log('warn', `  Could not automatically install library "${lib}". Compilation will continue if included with core.`)
+      }
+    }
+  }
+
+  // 8. Execute compilation
+  log('info', '━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━')
+  log('info', `Compiling sketch for ${fqbn}...`)
+  log('info', '━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━')
+
+  const compileCmd = [
+    'arduino-cli',
+    'compile',
+    '--fqbn', fqbn,
+    '--output-dir', outputDir,
+    '--build-path', buildTempDir,
+    '--verbose',
+    sketchDir,
+  ]
+
+  const startTime = Date.now()
+  const compileResult = spawnSync(compileCmd[0], compileCmd.slice(1), {
+    stdio: 'inherit',
+    encoding: 'utf8',
+  })
+
+  const durationSec = ((Date.now() - startTime) / 1000).toFixed(1)
+
+  if (compileResult.status !== 0) {
+    log('error', `Compilation failed with exit code ${compileResult.status} (${durationSec}s).`)
+    process.exit(compileResult.status || 1)
+  }
+
+  log('success', `Compilation succeeded in ${durationSec}s!`)
+
+  // 9. Inspect and package output artifacts
+  log('info', 'Inspecting generated binaries...')
+  const outputFiles = fs.readdirSync(outputDir)
+  log('info', `Generated outputs: ${outputFiles.join(', ')}`)
+
+  const binFiles = outputFiles.filter((f) => f.endsWith('.bin'))
+  if (binFiles.length === 0) {
+    log('error', 'Compilation succeeded but no .bin firmware files were found in output directory!')
+    process.exit(1)
+  }
+
+  const manifestFiles = []
+  let mainBinaryName = null
+
+  for (const filename of outputFiles) {
+    const filePath = path.join(outputDir, filename)
+    const stats = fs.statSync(filePath)
+    if (!stats.isFile()) continue
+
+    let fileType = 'other'
+    let offset = undefined
+
+    if (filename.endsWith('.bin')) {
+      if (filename.includes('bootloader')) {
+        fileType = 'bootloader'
+        offset = '0x1000'
+      } else if (filename.includes('partitions')) {
+        fileType = 'partitions'
+        offset = '0x8000'
+      } else if (filename.includes('boot_app0')) {
+        fileType = 'boot_app'
+        offset = '0xe000'
+      } else {
+        fileType = 'app_binary'
+        offset = family === 'ESP8266' ? '0x00000' : '0x10000'
+        mainBinaryName = filename
+      }
+    } else if (filename.endsWith('.elf')) {
+      fileType = 'elf'
+    } else if (filename.endsWith('.map')) {
+      fileType = 'map'
+    }
+
+    manifestFiles.push({
+      filename,
+      size: stats.size,
+      sha256: computeSha256(filePath),
+      type: fileType,
+      offset,
+    })
+  }
+
+  // 10. Generate Flash Instructions
+  let flashInstructions = null
+  if (family === 'ESP8266') {
+    const binFile = mainBinaryName || binFiles[0]
+    flashInstructions = {
+      tool: 'esptool.py',
+      command: `esptool.py --chip esp8266 write_flash 0x00000 ${binFile}`,
+      notes: 'Ensure your ESP8266 is in bootloader mode (GPIO0 pulled LOW during reset) before flashing.',
+    }
+  } else {
+    // ESP32 multi-binary layout
+    const appBin = mainBinaryName || binFiles.find((f) => !f.includes('bootloader') && !f.includes('partitions'))
+    const bootloader = binFiles.find((f) => f.includes('bootloader'))
+    const partitions = binFiles.find((f) => f.includes('partitions'))
+
+    let flashCmd = 'esptool.py --chip esp32 write_flash'
+    if (bootloader) flashCmd += ` 0x1000 ${bootloader}`
+    if (partitions) flashCmd += ` 0x8000 ${partitions}`
+    if (appBin) flashCmd += ` 0x10000 ${appBin}`
+
+    flashInstructions = {
+      tool: 'esptool.py',
+      command: flashCmd,
+      notes: 'Connect your ESP32 board and hold the BOOT button while resetting to enter download mode.',
+    }
+  }
+
+  const manifest = {
+    buildId,
+    boardId,
+    fqbn,
+    family,
+    timestamp: new Date().toISOString(),
+    status: 'success',
+    durationSeconds: parseFloat(durationSec),
+    files: manifestFiles,
+    flashInstructions,
+  }
+
+  const manifestPath = path.join(outputDir, 'manifest.json')
+  fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2), 'utf8')
+  log('info', 'Saved manifest.json')
+
+  const readmePath = path.join(outputDir, 'FLASH_INSTRUCTIONS.md')
+  const readmeContent = `# Rovixane Forge Firmware Build Artifacts
+
+- **Build ID**: ${buildId}
+- **Board**: ${boardId}
+- **FQBN**: ${fqbn}
+- **Family**: ${family}
+- **Built At**: ${manifest.timestamp}
+
+## Flash Instructions
+
+Using **esptool.py**:
+
+\`\`\`bash
+${flashInstructions.command}
+\`\`\`
+
+${flashInstructions.notes}
+`
+  fs.writeFileSync(readmePath, readmeContent, 'utf8')
+  log('info', 'Saved FLASH_INSTRUCTIONS.md')
+
+  log('success', '━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━')
+  log('success', '  Firmware Build Complete and Verified')
+  log('success', '━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━')
+}
+
+run().catch((err) => {
+  console.error('[FATAL]', err)
+  process.exit(1)
+})

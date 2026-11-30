@@ -128,3 +128,6 @@ export type ForgeAnimationState =
 
 // Navigation
 export type NavPage = 'home' | 'studio' | 'boards' | 'docs' | 'about'
+
+export * from './build'
+

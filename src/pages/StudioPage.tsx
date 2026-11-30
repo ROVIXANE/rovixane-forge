@@ -1,4 +1,4 @@
-import { useState, useRef } from 'react'
+import { useState, useEffect } from 'react'
 import { useStudioStore } from '../stores/studioStore'
 import { BoardSelector } from '../components/studio/BoardSelector'
 import { FileTabBar } from '../components/studio/FileTabBar'
@@ -9,33 +9,47 @@ import { SourceUpload } from '../components/studio/SourceUpload'
 import { StudioSettings } from '../components/studio/StudioSettings'
 import {
   Hammer,
-  ChevronDown,
-  ChevronUp,
   Library,
   Upload,
   Settings2,
   AlertTriangle,
   Terminal,
+  Loader2,
+  CheckCircle2,
+  Zap,
 } from 'lucide-react'
 import { motion, AnimatePresence } from 'framer-motion'
 
 type SidePanel = 'libraries' | 'upload' | 'settings' | null
 
 export function StudioPage() {
-  const { selectedBoard, triggerBuildUnavailable, consolePanelOpen, toggleConsolePanel } =
-    useStudioStore()
+  const {
+    compileFirmware,
+    buildStatus,
+    buildStage,
+    consolePanelOpen,
+    toggleConsolePanel,
+    backendConfigured,
+    checkBackendHealth,
+  } = useStudioStore()
+
   const [sidePanel, setSidePanel] = useState<SidePanel>(null)
-  const [isMobileConfigOpen, setIsMobileConfigOpen] = useState(false)
+
+  useEffect(() => {
+    checkBackendHealth()
+  }, [checkBackendHealth])
 
   const toggleSidePanel = (panel: SidePanel) => {
     setSidePanel((prev) => (prev === panel ? null : panel))
   }
 
+  const isCompiling = buildStatus === 'compiling' || buildStatus === 'queued'
+
   return (
     <div className="flex flex-col h-[calc(100vh-56px)] overflow-hidden bg-forge-bg">
       {/* Studio toolbar */}
       <div className="flex items-center gap-2 px-3 py-2 border-b border-forge-border bg-forge-surface flex-shrink-0 overflow-x-auto">
-        {/* Board selector — takes available space */}
+        {/* Board selector */}
         <div className="flex-1 min-w-0 max-w-xs sm:max-w-sm">
           <BoardSelector />
         </div>
@@ -80,20 +94,51 @@ export function StudioPage() {
 
         {/* Compile button */}
         <button
-          onClick={triggerBuildUnavailable}
-          className="flex items-center gap-1.5 btn-primary text-xs flex-shrink-0 py-1.5 px-3"
+          onClick={() => compileFirmware()}
+          disabled={isCompiling}
+          className="flex items-center gap-1.5 btn-primary text-xs flex-shrink-0 py-1.5 px-3 disabled:opacity-50"
+          title={isCompiling ? 'Compilation in progress...' : 'Compile sketch for selected board'}
         >
-          <Hammer size={13} />
-          <span className="hidden sm:inline">Compile Firmware</span>
-          <span className="sm:hidden">Compile</span>
+          {isCompiling ? (
+            <>
+              <Loader2 size={13} className="animate-spin" />
+              <span className="hidden sm:inline">Compiling...</span>
+              <span className="sm:hidden">...</span>
+            </>
+          ) : (
+            <>
+              <Hammer size={13} />
+              <span className="hidden sm:inline">Compile Firmware</span>
+              <span className="sm:hidden">Compile</span>
+            </>
+          )}
         </button>
       </div>
 
-      {/* Not-connected banner */}
-      <div className="flex items-center gap-2 px-3 py-1.5 bg-yellow-500/8 border-b border-yellow-500/20 text-yellow-400 text-xs flex-shrink-0">
-        <AlertTriangle size={12} />
-        <span>Build backend not connected — Phase 2. Compilation unavailable. UI fully functional.</span>
-      </div>
+      {/* Backend Status Notice */}
+      {backendConfigured === true ? (
+        <div className="flex items-center justify-between px-3 py-1 bg-forge-accent/5 border-b border-forge-accent/20 text-forge-accent text-xs flex-shrink-0">
+          <div className="flex items-center gap-1.5 font-mono">
+            <CheckCircle2 size={12} className="text-forge-accent" />
+            <span>Remote Compiler Backend Connected (GitHub Actions Runner)</span>
+          </div>
+          {isCompiling && (
+            <span className="text-[10px] uppercase font-mono bg-forge-accent/20 px-2 py-0.5 rounded">
+              {buildStage}
+            </span>
+          )}
+        </div>
+      ) : (
+        <div className="flex items-center justify-between px-3 py-1 bg-yellow-500/8 border-b border-yellow-500/20 text-yellow-400 text-xs flex-shrink-0">
+          <div className="flex items-center gap-1.5">
+            <AlertTriangle size={12} />
+            <span>
+              Remote Compiler Backend: Set GITHUB_TOKEN on backend server to dispatch builds to GitHub Actions.
+            </span>
+          </div>
+          <span className="text-[10px] font-mono opacity-80 hidden sm:inline">Phase 2 Engine</span>
+        </div>
+      )}
 
       {/* Main content area */}
       <div className="flex flex-1 overflow-hidden">

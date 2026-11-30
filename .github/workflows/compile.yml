@@ -1,0 +1,123 @@
+name: Rovixane Forge Firmware Compiler
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_id:
+        description: 'Unique build identifier'
+        required: true
+        type: string
+      board_id:
+        description: 'Board identifier from catalog'
+        required: true
+        type: string
+      fqbn:
+        description: 'Fully Qualified Board Name'
+        required: true
+        type: string
+      sketch_json:
+        description: 'JSON encoded project files and metadata'
+        required: true
+        type: string
+  repository_dispatch:
+    types: [rovixane-compile]
+
+concurrency:
+  group: compile-${{ github.event.inputs.build_id || github.event.client_payload.build_id || github.run_id }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  actions: write
+
+jobs:
+  compile:
+    name: Compile Firmware
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js Environment
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Cache Arduino Core & Tools
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.arduino15/packages
+            ~/.arduino15/staging
+            ~/.arduino15/libraries
+          key: arduino-cores-${{ runner.os }}-${{ hashFiles('src/data/boardValidation.ts') }}
+          restore-keys: |
+            arduino-cores-${{ runner.os }}-
+
+      - name: Install Arduino CLI
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/arduino/arduino-cli/master/install.sh | sh
+          sudo mv bin/arduino-cli /usr/local/bin/
+          arduino-cli version
+          arduino-cli config init --overwrite
+
+      - name: Prepare Safe Build Payload
+        env:
+          INPUT_BUILD_ID: ${{ github.event.inputs.build_id || github.event.client_payload.build_id }}
+          INPUT_BOARD_ID: ${{ github.event.inputs.board_id || github.event.client_payload.board_id }}
+          INPUT_FQBN: ${{ github.event.inputs.fqbn || github.event.client_payload.fqbn }}
+          INPUT_SKETCH_JSON: ${{ github.event.inputs.sketch_json || github.event.client_payload.sketch_json }}
+        run: |
+          node -e '
+            const fs = require("fs");
+            const raw = process.env.INPUT_SKETCH_JSON;
+            let parsed;
+            try {
+              parsed = typeof raw === "string" ? JSON.parse(raw) : raw;
+            } catch (e) {
+              console.error("Failed to parse INPUT_SKETCH_JSON:", e.message);
+              process.exit(1);
+            }
+            const payload = {
+              buildId: process.env.INPUT_BUILD_ID || parsed.buildId,
+              boardId: process.env.INPUT_BOARD_ID || parsed.boardId,
+              fqbn: process.env.INPUT_FQBN || parsed.fqbn,
+              files: parsed.files || [],
+              libraries: parsed.libraries || []
+            };
+            fs.writeFileSync("build-payload.json", JSON.stringify(payload, null, 2), "utf8");
+            console.log("Safe build payload created successfully for build:", payload.buildId);
+          '
+
+      - name: Execute Firmware Compilation
+        run: |
+          node compiler/build-runner.js build-payload.json
+
+      - name: Package Firmware Artifact
+        run: |
+          BUILD_ID="${{ github.event.inputs.build_id || github.event.client_payload.build_id }}"
+          WORK_DIR="build-${BUILD_ID}"
+          OUTPUT_DIR="${WORK_DIR}/output"
+          
+          if [ ! -d "${OUTPUT_DIR}" ]; then
+            echo "Error: Output directory not found at ${OUTPUT_DIR}"
+            exit 1
+          fi
+
+          # Create zip bundle for download
+          cd "${OUTPUT_DIR}"
+          zip -r "../firmware-${BUILD_ID}.zip" ./*
+          cd -
+
+          mv "${WORK_DIR}/firmware-${BUILD_ID}.zip" "${OUTPUT_DIR}/"
+          echo "Firmware package created."
+
+      - name: Upload Firmware Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: firmware-${{ github.event.inputs.build_id || github.event.client_payload.build_id }}
+          path: build-${{ github.event.inputs.build_id || github.event.client_payload.build_id }}/output/
+          retention-days: 1
+          if-no-files-found: error

@@ -12,4 +12,12 @@ export default defineConfig({
   optimizeDeps: {
     include: ['monaco-editor'],
   },
+  server: {
+    proxy: {
+      '/api': {
+        target: 'http://localhost:3001',
+        changeOrigin: true,
+      },
+    },
+  },
 })

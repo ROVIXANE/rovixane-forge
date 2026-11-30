@@ -1,6 +1,18 @@
 import { create } from 'zustand'
-import type { EditorFile, BoardSpec, BuildStatus, BuildLogEntry, BuildResult, ForgeAnimationState } from '../types'
+import type {
+  EditorFile,
+  BoardSpec,
+  BuildStatus,
+  BuildLogEntry,
+  BuildResult,
+  ForgeAnimationState,
+  BuildStage,
+  BuildArtifactItem,
+  BuildManifest,
+} from '../types'
 import { getBoardById } from '../data/boards'
+import { isBoardCompilationSupported, getCompilationBlockReason } from '../data/boardValidation'
+import { validateBuildRequest } from '../utils/buildValidation'
 import { nanoid } from '../utils/nanoid'
 
 const DEFAULT_MAIN_INO = `// Rovixane Forge — Arduino Sketch
@@ -37,11 +49,22 @@ interface StudioState {
 
   // Build state
   buildStatus: BuildStatus
+  buildStage: BuildStage
+  activeBuildId: string | null
   buildLogs: BuildLogEntry[]
   buildResult: BuildResult | null
   animationState: ForgeAnimationState
-  triggerBuildUnavailable: () => void
+  backendConfigured: boolean | null
+  artifacts: BuildArtifactItem[]
+  manifest: BuildManifest | null
+  workflowUrl: string | null
+
+  // Build actions
+  checkBackendHealth: () => Promise<void>
+  compileFirmware: () => Promise<void>
+  cancelBuild: () => void
   clearBuild: () => void
+  appendLog: (level: BuildLogEntry['level'], message: string) => void
 
   // Libraries
   customLibraries: string[]
@@ -61,6 +84,8 @@ const makeDefaultFile = (): EditorFile => ({
   language: 'cpp',
   modified: false,
 })
+
+let pollingTimer: ReturnType<typeof setInterval> | null = null
 
 export const useStudioStore = create<StudioState>((set, get) => ({
   selectedBoardId: null,
@@ -105,97 +130,299 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       files: state.files.map((f) => (f.id === id ? { ...f, name } : f)),
     })),
 
+  // Initial build states
   buildStatus: 'idle',
+  buildStage: 'idle',
+  activeBuildId: null,
   buildLogs: [],
   buildResult: null,
   animationState: 'idle',
-  triggerBuildUnavailable: () => {
-    const { selectedBoard } = get()
-    set({
-      buildStatus: 'idle',
-      consolePanelOpen: true,
-      animationState: 'idle',
+  backendConfigured: null,
+  artifacts: [],
+  manifest: null,
+  workflowUrl: null,
+
+  appendLog: (level, message) => {
+    set((state) => ({
       buildLogs: [
+        ...state.buildLogs,
         {
           id: nanoid(),
           timestamp: new Date(),
-          level: 'warn',
-          message: '━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━',
-        },
-        {
-          id: nanoid(),
-          timestamp: new Date(),
-          level: 'warn',
-          message: '  Rovixane Forge — Build Backend Not Connected',
-        },
-        {
-          id: nanoid(),
-          timestamp: new Date(),
-          level: 'warn',
-          message: '━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━',
-        },
-        {
-          id: nanoid(),
-          timestamp: new Date(),
-          level: 'info',
-          message: `  Target board: ${selectedBoard ? selectedBoard.name : '(none selected)'}`,
-        },
-        {
-          id: nanoid(),
-          timestamp: new Date(),
-          level: 'info',
-          message: `  FQBN: ${selectedBoard ? selectedBoard.fqbn : 'N/A'}`,
-        },
-        {
-          id: nanoid(),
-          timestamp: new Date(),
-          level: 'warn',
-          message: '',
-        },
-        {
-          id: nanoid(),
-          timestamp: new Date(),
-          level: 'warn',
-          message:
-            '  The remote compilation backend (GitHub Actions) is not yet',
-        },
-        {
-          id: nanoid(),
-          timestamp: new Date(),
-          level: 'warn',
-          message: '  connected. This is Phase 1 of Rovixane Forge.',
-        },
-        {
-          id: nanoid(),
-          timestamp: new Date(),
-          level: 'warn',
-          message: '',
-        },
-        {
-          id: nanoid(),
-          timestamp: new Date(),
-          level: 'info',
-          message:
-            '  The compilation pipeline will be enabled in a future phase.',
-        },
-        {
-          id: nanoid(),
-          timestamp: new Date(),
-          level: 'info',
-          message:
-            '  Your source code is ready. Board selection and editor are fully functional.',
-        },
-        {
-          id: nanoid(),
-          timestamp: new Date(),
-          level: 'warn',
-          message: '━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━',
+          level,
+          message,
         },
       ],
+    }))
+  },
+
+  checkBackendHealth: async () => {
+    try {
+      const res = await fetch('/api/health')
+      if (res.ok) {
+        const data = await res.json()
+        set({ backendConfigured: Boolean(data.backendConfigured) })
+      } else {
+        set({ backendConfigured: false })
+      }
+    } catch {
+      set({ backendConfigured: false })
+    }
+  },
+
+  compileFirmware: async () => {
+    const { selectedBoard, files, customLibraries, appendLog } = get()
+
+    // Clear previous timer if any
+    if (pollingTimer) {
+      clearInterval(pollingTimer)
+      pollingTimer = null
+    }
+
+    // 1. Board check
+    if (!selectedBoard) {
+      set({ consolePanelOpen: true, animationState: 'failure', buildStatus: 'failure', buildStage: 'validating' })
+      appendLog('error', '━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━')
+      appendLog('error', '  Compilation Blocked: No Target Board Selected')
+      appendLog('error', '━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━')
+      appendLog('warn', '  Please select an ESP8266 or ESP32 board from the dropdown.')
+      return
+    }
+
+    if (!isBoardCompilationSupported(selectedBoard)) {
+      const reason = getCompilationBlockReason(selectedBoard)
+      set({ consolePanelOpen: true, animationState: 'failure', buildStatus: 'failure', buildStage: 'validating' })
+      appendLog('error', '━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━')
+      appendLog('error', `  Compilation Blocked: ${selectedBoard.name}`)
+      appendLog('error', '━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━')
+      appendLog('error', `  ${reason}`)
+      appendLog('info', '  Only boards verified against the Arduino core are enabled for compilation.')
+      return
+    }
+
+    // 2. Validate sketch
+    const buildId = nanoid(12).toLowerCase()
+    const buildPayload = {
+      buildId,
+      boardId: selectedBoard.id,
+      fqbn: selectedBoard.fqbn,
+      files: files.map((f) => ({ name: f.name, content: f.content })),
+      libraries: customLibraries,
+    }
+
+    const validation = validateBuildRequest(buildPayload)
+    if (!validation.valid) {
+      set({ consolePanelOpen: true, animationState: 'failure', buildStatus: 'failure', buildStage: 'validating' })
+      appendLog('error', '━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━')
+      appendLog('error', '  Sketch Validation Failed')
+      appendLog('error', '━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━')
+      appendLog('error', `  ${validation.error}`)
+      return
+    }
+
+    // 3. Initiate build pipeline
+    set({
+      consolePanelOpen: true,
+      buildStatus: 'queued',
+      buildStage: 'preparing',
+      animationState: 'power-activation',
+      activeBuildId: buildId,
+      artifacts: [],
+      manifest: null,
+      workflowUrl: null,
+      buildLogs: [],
+    })
+
+    appendLog('info', '━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━')
+    appendLog('info', '  Rovixane Forge — Remote Firmware Compilation')
+    appendLog('info', '━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━')
+    appendLog('info', `  Build ID:     ${buildId}`)
+    appendLog('info', `  Target Board: ${selectedBoard.name}`)
+    appendLog('info', `  Target FQBN:  ${selectedBoard.fqbn}`)
+    appendLog('info', `  Files:        ${files.length} (${files.map((f) => f.name).join(', ')})`)
+    if (customLibraries.length > 0) {
+      appendLog('info', `  Libraries:    ${customLibraries.join(', ')}`)
+    }
+    appendLog('info', '  Validating sketch and connecting to build runner...')
+
+    // 4. Submit to build API
+    let dispatchSuccess = false
+    try {
+      const res = await fetch('/api/build', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(validation.sanitizedRequest),
+      })
+
+      const data = await res.json()
+
+      if (!res.ok) {
+        if (data.code === 'BACKEND_NOT_CONFIGURED') {
+          set({
+            buildStatus: 'idle',
+            buildStage: 'idle',
+            animationState: 'idle',
+            backendConfigured: false,
+          })
+          appendLog('warn', '')
+          appendLog('warn', '  [!] Build Backend Not Configured (GITHUB_TOKEN Missing)')
+          appendLog('warn', '  ---------------------------------------------------------')
+          appendLog('info', '  The server received your valid sketch, but GITHUB_TOKEN is not')
+          appendLog('info', '  configured on the backend API server.')
+          appendLog('info', '  To enable remote compilation on GitHub Actions runners:')
+          appendLog('info', '    1. Set GITHUB_TOKEN on your server or environment.')
+          appendLog('info', '    2. Restart the API server.')
+          appendLog('warn', '  ---------------------------------------------------------')
+          appendLog('info', '  Your code and board target are verified and ready.')
+          return
+        }
+
+        set({ buildStatus: 'failure', buildStage: 'failure', animationState: 'failure' })
+        appendLog('error', `Build dispatch error: ${data.error || 'Server error'}`)
+        return
+      }
+
+      dispatchSuccess = true
+      set({
+        buildStatus: 'queued',
+        buildStage: 'queued',
+        animationState: 'power-activation',
+        backendConfigured: true,
+      })
+      appendLog('success', 'Build job successfully dispatched to GitHub Actions runner.')
+      appendLog('info', 'Waiting for runner to start compilation...')
+    } catch (err: any) {
+      set({
+        buildStatus: 'idle',
+        buildStage: 'idle',
+        animationState: 'idle',
+        backendConfigured: false,
+      })
+      appendLog('warn', '')
+      appendLog('warn', '  [!] Could not connect to Rovixane Build API.')
+      appendLog('info', `  Details: ${err.message || 'Network error'}`)
+      appendLog('info', '  Make sure the local API server is running on port 3001 (pnpm server).')
+      return
+    }
+
+    if (!dispatchSuccess) return
+
+    // 5. Begin polling for real status and logs
+    let pollCount = 0
+    let lastLogCount = 0
+
+    pollingTimer = setInterval(async () => {
+      pollCount++
+      try {
+        // Poll status
+        const statusRes = await fetch(`/api/build/${buildId}/status`)
+        if (statusRes.ok) {
+          const statusData = await statusRes.json()
+
+          if (statusData.htmlUrl) {
+            set({ workflowUrl: statusData.htmlUrl })
+          }
+
+          if (statusData.status === 'compiling') {
+            set({
+              buildStatus: 'compiling',
+              buildStage: 'compiling',
+              animationState: 'compilation',
+            })
+          } else if (statusData.status === 'success') {
+            if (pollingTimer) {
+              clearInterval(pollingTimer)
+              pollingTimer = null
+            }
+            set({
+              buildStatus: 'success',
+              buildStage: 'success',
+              animationState: 'success',
+              artifacts: statusData.artifacts || [],
+            })
+            appendLog('success', '━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━')
+            appendLog('success', '  Firmware Compilation Successful!')
+            appendLog('success', '━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━')
+            if (statusData.artifacts && statusData.artifacts.length > 0) {
+              appendLog('info', `  Binary package ready: ${statusData.artifacts[0].filename} (${(statusData.artifacts[0].size / 1024).toFixed(1)} KB)`)
+              appendLog('info', '  Download firmware binary using the button below.')
+            }
+            return
+          } else if (statusData.status === 'failure') {
+            if (pollingTimer) {
+              clearInterval(pollingTimer)
+              pollingTimer = null
+            }
+            set({
+              buildStatus: 'failure',
+              buildStage: 'failure',
+              animationState: 'failure',
+            })
+            appendLog('error', '━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━')
+            appendLog('error', '  Firmware Compilation Failed on Runner')
+            appendLog('error', '━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━')
+            return
+          }
+        }
+
+        // Poll logs
+        const logsRes = await fetch(`/api/build/${buildId}/logs`)
+        if (logsRes.ok) {
+          const logsData = await logsRes.json()
+          if (logsData.logs && logsData.logs.length > lastLogCount) {
+            const newEntries = logsData.logs.slice(lastLogCount)
+            for (const entry of newEntries) {
+              appendLog(entry.level || 'info', entry.message)
+            }
+            lastLogCount = logsData.logs.length
+          }
+        }
+      } catch (err: any) {
+        // Soft error during polling, don't crash
+      }
+
+      // Timeout after 8 minutes of polling
+      if (pollCount > 190) {
+        if (pollingTimer) {
+          clearInterval(pollingTimer)
+          pollingTimer = null
+        }
+        set({ buildStatus: 'failure', buildStage: 'failure', animationState: 'failure' })
+        appendLog('error', 'Build polling timed out after 8 minutes.')
+      }
+    }, 2500)
+  },
+
+  cancelBuild: () => {
+    if (pollingTimer) {
+      clearInterval(pollingTimer)
+      pollingTimer = null
+    }
+    set({
+      buildStatus: 'idle',
+      buildStage: 'idle',
+      animationState: 'idle',
+      activeBuildId: null,
+    })
+    get().appendLog('warn', 'Build cancelled by user.')
+  },
+
+  clearBuild: () => {
+    if (pollingTimer) {
+      clearInterval(pollingTimer)
+      pollingTimer = null
+    }
+    set({
+      buildStatus: 'idle',
+      buildStage: 'idle',
+      buildLogs: [],
+      buildResult: null,
+      animationState: 'idle',
+      artifacts: [],
+      manifest: null,
+      activeBuildId: null,
     })
   },
-  clearBuild: () =>
-    set({ buildStatus: 'idle', buildLogs: [], buildResult: null, animationState: 'idle' }),
 
   customLibraries: [],
   addLibrary: (name) =>

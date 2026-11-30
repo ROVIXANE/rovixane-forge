@@ -2,6 +2,7 @@ import { useState, useRef } from 'react'
 import { Search, ChevronDown, X, CheckCircle2, AlertCircle } from 'lucide-react'
 import { useStudioStore } from '../../stores/studioStore'
 import { BOARDS, BOARD_CATEGORIES } from '../../data/boards'
+import { isBoardCompilationSupported } from '../../data/boardValidation'
 import { AnimatePresence, motion } from 'framer-motion'
 import type { BoardSpec } from '../../types'
 
@@ -143,9 +144,9 @@ export function BoardSelector() {
                                   Popular
                                 </span>
                               )}
-                              {!board.verified && (
-                                <span className="text-[10px] px-1 rounded bg-yellow-500/10 text-yellow-400 border border-yellow-500/20">
-                                  Unverified
+                              {!isBoardCompilationSupported(board) && (
+                                <span className="text-[10px] px-1 rounded bg-yellow-500/10 text-yellow-400 border border-yellow-500/20" title="Not yet verified for remote compilation">
+                                  Unverified Core
                                 </span>
                               )}
                             </div>
