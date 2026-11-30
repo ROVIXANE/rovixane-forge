@@ -1,6 +1,7 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { useStudioStore } from '../stores/studioStore'
 import { BoardSelector } from '../components/studio/BoardSelector'
+import { BoardConfigPanel } from '../components/studio/BoardConfigPanel'
 import { FileTabBar } from '../components/studio/FileTabBar'
 import { CodeEditor } from '../components/studio/CodeEditor'
 import { BuildConsole } from '../components/studio/BuildConsole'
@@ -16,11 +17,16 @@ import {
   Terminal,
   Loader2,
   CheckCircle2,
-  Zap,
+  SlidersHorizontal,
+  Save,
+  FolderOpen,
+  FileArchive,
+  FileJson,
+  Plus,
 } from 'lucide-react'
 import { motion, AnimatePresence } from 'framer-motion'
 
-type SidePanel = 'libraries' | 'upload' | 'settings' | null
+type SidePanel = 'libraries' | 'upload' | 'settings' | 'config' | null
 
 export function StudioPage() {
   const {
@@ -31,13 +37,40 @@ export function StudioPage() {
     toggleConsolePanel,
     backendConfigured,
     checkBackendHealth,
+    selectedBoard,
+    boardConfig,
+    setBoardConfig,
+    projectName,
+    currentProjectId,
+    savedProjects,
+    projectError,
+    saveCurrentProject,
+    loadProject,
+    refreshSavedProjects,
+    renameCurrentProject,
+    newProject,
+    exportCurrentProjectZip,
+    exportCurrentProjectJson,
+    importProjectFile,
+    files,
   } = useStudioStore()
 
   const [sidePanel, setSidePanel] = useState<SidePanel>(null)
+  const fileInputRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
     checkBackendHealth()
-  }, [checkBackendHealth])
+    refreshSavedProjects()
+  }, [checkBackendHealth, refreshSavedProjects])
+
+  // Debounced autosave — only for a project already saved to IndexedDB,
+  // so typing never creates stray projects. Explicit Save creates it first.
+  useEffect(() => {
+    if (!currentProjectId) return
+    const t = setTimeout(() => { saveCurrentProject() }, 2000)
+    return () => clearTimeout(t)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [files, boardConfig, projectName, currentProjectId])
 
   const toggleSidePanel = (panel: SidePanel) => {
     setSidePanel((prev) => (prev === panel ? null : panel))
@@ -58,6 +91,13 @@ export function StudioPage() {
 
         {/* Panel toggles */}
         <div className="flex items-center gap-1 flex-shrink-0">
+          <button
+            onClick={() => toggleSidePanel('config')}
+            title="Board Configuration"
+            className={`btn-ghost p-2 ${sidePanel === 'config' ? 'text-forge-accent bg-forge-accent/10' : ''}`}
+          >
+            <SlidersHorizontal size={15} />
+          </button>
           <button
             onClick={() => toggleSidePanel('libraries')}
             title="Library Manager"
@@ -140,6 +180,52 @@ export function StudioPage() {
         </div>
       )}
 
+      {/* Project bar — local IndexedDB projects, no cloud storage */}
+      <div className="flex items-center gap-2 px-3 py-1.5 border-b border-forge-border bg-forge-surface flex-shrink-0 overflow-x-auto text-xs">
+        <FolderOpen size={13} className="text-forge-text-dim flex-shrink-0" />
+        <input
+          value={projectName}
+          onChange={(e) => renameCurrentProject(e.target.value)}
+          aria-label="Project name"
+          className="bg-transparent border-b border-transparent focus:border-forge-accent outline-none text-forge-text-bright font-medium min-w-0 w-40"
+        />
+        <button onClick={() => saveCurrentProject()} title="Save project locally (IndexedDB)" className="btn-ghost p-1.5 flex items-center gap-1 flex-shrink-0">
+          <Save size={13} /> <span className="hidden sm:inline">Save</span>
+        </button>
+        <button onClick={() => newProject()} title="New project" className="btn-ghost p-1.5 flex items-center gap-1 flex-shrink-0">
+          <Plus size={13} /> <span className="hidden sm:inline">New</span>
+        </button>
+        <select
+          value=""
+          onChange={(e) => { if (e.target.value) loadProject(e.target.value) }}
+          aria-label="Open saved project"
+          className="bg-forge-bg border border-forge-border rounded px-1.5 py-1 text-xs text-forge-text flex-shrink-0 max-w-[140px]"
+        >
+          <option value="">Open…</option>
+          {savedProjects.map((p) => (
+            <option key={p.id} value={p.id}>{p.name}</option>
+          ))}
+        </select>
+        <button onClick={() => exportCurrentProjectZip()} title="Export project as ZIP" className="btn-ghost p-1.5 flex items-center gap-1 flex-shrink-0">
+          <FileArchive size={13} /> <span className="hidden sm:inline">ZIP</span>
+        </button>
+        <button onClick={() => exportCurrentProjectJson()} title="Export project as JSON" className="btn-ghost p-1.5 flex items-center gap-1 flex-shrink-0">
+          <FileJson size={13} /> <span className="hidden sm:inline">JSON</span>
+        </button>
+        <button onClick={() => fileInputRef.current?.click()} title="Import project ZIP or JSON" className="btn-ghost p-1.5 flex items-center gap-1 flex-shrink-0">
+          <Upload size={13} /> <span className="hidden sm:inline">Import</span>
+        </button>
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept=".zip,.json,application/zip,application/json"
+          className="hidden"
+          onChange={(e) => { const f = e.target.files?.[0]; if (f) importProjectFile(f); e.target.value = '' }}
+        />
+        {projectError && <span className="text-yellow-400 truncate">{projectError}</span>}
+        {currentProjectId && <span className="text-forge-text-dim hidden md:inline">Autosave on</span>}
+      </div>
+
       {/* Main content area */}
       <div className="flex flex-1 overflow-hidden">
         {/* Side panel */}
@@ -154,6 +240,11 @@ export function StudioPage() {
               className="flex-shrink-0 overflow-hidden border-r border-forge-border bg-forge-surface"
             >
               <div className="w-[280px] h-full overflow-y-auto">
+                {sidePanel === 'config' && (
+                  <div className="p-3">
+                    <BoardConfigPanel board={selectedBoard} config={boardConfig} onChange={setBoardConfig} />
+                  </div>
+                )}
                 {sidePanel === 'libraries' && <LibraryPanel />}
                 {sidePanel === 'upload' && <SourceUpload />}
                 {sidePanel === 'settings' && <StudioSettings />}

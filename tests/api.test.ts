@@ -69,4 +69,40 @@ describe('Backend API Dispatch Endpoints', () => {
     expect(data.buildId).toBe('test-build-id')
     expect(Array.isArray(data.logs)).toBe(true)
   })
+
+  it('POST /api/build rejects the Arduino Nano ESP32 as unverified with 400', async () => {
+    const res = await fetch(`${baseUrl}/api/build`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        buildId: 'test-12345',
+        boardId: 'esp32-nano',
+        fqbn: 'arduino:esp32:nano_nora',
+        files: [{ name: 'main.ino', content: 'void setup() {} void loop() {}' }],
+      }),
+    })
+    expect(res.status).toBe(400)
+    const data = await res.json()
+    expect(data.success).toBe(false)
+    expect(data.code).toBe('UNVERIFIED_BOARD')
+    expect(data.error).toContain('arduino:esp32')
+  })
+
+  it('POST /api/build passes server-side validation for a verified board (503 without token)', async () => {
+    // Without GITHUB_TOKEN the request must get past validation and fail at
+    // dispatch with 503 — proving the server resolves the real board catalog.
+    const res = await fetch(`${baseUrl}/api/build`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        buildId: 'test-12345',
+        boardId: 'esp8266-nodemcuv2',
+        fqbn: 'esp8266:esp8266:nodemcuv2',
+        files: [{ name: 'main.ino', content: 'void setup() {} void loop() {}' }],
+      }),
+    })
+    expect(res.status).toBe(503)
+    const data = await res.json()
+    expect(data.code).toBe('BACKEND_NOT_CONFIGURED')
+  })
 })

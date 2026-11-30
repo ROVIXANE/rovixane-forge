@@ -19,7 +19,7 @@ const SUGGESTED_LIBRARIES = [
 ]
 
 export function LibraryPanel() {
-  const { customLibraries, addLibrary, removeLibrary } = useStudioStore()
+  const { customLibraries, addLibrary, removeLibrary, autoLibraries, unresolvedHeaders } = useStudioStore()
   const [input, setInput] = useState('')
 
   const handleAdd = () => {
@@ -74,6 +74,26 @@ export function LibraryPanel() {
           </button>
         </div>
       </div>
+
+      {/* Auto-detected libraries */}
+      {autoLibraries.length > 0 && (
+        <div>
+          <label className="label-forge block mb-1.5">Auto-detected from #include</label>
+          <ul className="space-y-1">
+            {autoLibraries.map((lib) => (
+              <li key={lib.header} className="flex items-center justify-between gap-2 px-2.5 py-1.5 bg-forge-panel rounded border border-forge-accent/30">
+                <span className="text-xs text-forge-text-bright font-mono truncate">{lib.library}</span>
+                <span className="text-[10px] text-forge-text-dim font-mono truncate">{lib.header}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {unresolvedHeaders.length > 0 && (
+        <div className="bg-yellow-500/10 border border-yellow-500/20 rounded-md p-3">
+          <p className="text-xs text-yellow-400">Unresolved headers (not installed, not guessed): {unresolvedHeaders.join(', ')}</p>
+        </div>
+      )}
 
       {/* Library list */}
       {customLibraries.length > 0 && (

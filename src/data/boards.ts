@@ -275,9 +275,9 @@ export const BOARDS: BoardSpec[] = [
     wifi: true,
     bluetooth: true,
     usb: true,
-    verified: true,
+    verified: false,
     description: 'Arduino Nano ESP32 — Arduino Nano form factor with ESP32-S3 (NORA-W10).',
-    verificationNote: 'Uses Arduino core for ESP32. FQBN is arduino:esp32:nano_nora.',
+    verificationNote: 'Unverified: requires the Arduino Core for ESP32 (arduino:esp32) for FQBN arduino:esp32:nano_nora, which has not been verified against an installed core. Compilation is blocked until that core is installed and the board is verified.',
     tags: ['arduino', 'nano', 'official'],
   },
 

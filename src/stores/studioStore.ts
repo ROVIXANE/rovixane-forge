@@ -12,11 +12,39 @@ import type {
 } from '../types'
 import { getBoardById } from '../data/boards'
 import { isBoardCompilationSupported, getCompilationBlockReason } from '../data/boardValidation'
+import {
+  buildFqbnWithConfig,
+  getCompatibleConfig,
+  getDefaultConfig,
+  validateBoardConfig,
+  type BoardConfigOptions,
+} from '../data/boardConfig'
+import { detectLibraries, mergeLibraries, type DetectedLibrary } from '../utils/libraryDetection'
+import {
+  createProject,
+  deleteProject as deleteSavedProject,
+  duplicateProject as duplicateSavedProject,
+  exportProjectJson,
+  exportProjectZip,
+  getProject as getSavedProject,
+  importProjectJson,
+  importProjectZip,
+  listProjects as listSavedProjects,
+  renameProject as renameSavedProject,
+  saveProject as saveSavedProject,
+  type SavedProject,
+} from '../utils/projects'
 import { validateBuildRequest } from '../utils/buildValidation'
 import { nanoid } from '../utils/nanoid'
 
 const DEFAULT_MAIN_INO = `// Rovixane Forge — Arduino Sketch
 // Board: (select a board above)
+
+// ESP32 Arduino core 4.x no longer defines LED_BUILTIN for generic
+// DevKit boards, so fall back to GPIO 2 (the usual DevKit LED pin).
+#ifndef LED_BUILTIN
+#define LED_BUILTIN 2
+#endif
 
 void setup() {
   Serial.begin(115200);
@@ -37,6 +65,32 @@ interface StudioState {
   selectedBoardId: string | null
   selectedBoard: BoardSpec | null
   selectBoard: (id: string | null) => void
+
+  // Board configuration (data-driven, per-board; preserved across board
+  // switches only when compatible — see getCompatibleConfig)
+  boardConfig: BoardConfigOptions
+  setBoardConfig: (config: BoardConfigOptions) => void
+  effectiveFqbn: () => string
+
+  // Auto-detected libraries (from #include scanning, refreshed on compile)
+  autoLibraries: DetectedLibrary[]
+  unresolvedHeaders: string[]
+
+  // Local project (IndexedDB; no cloud storage, no build history)
+  projectName: string
+  currentProjectId: string | null
+  savedProjects: SavedProject[]
+  projectError: string | null
+  saveCurrentProject: () => Promise<void>
+  loadProject: (id: string) => Promise<void>
+  refreshSavedProjects: () => Promise<void>
+  renameCurrentProject: (name: string) => Promise<void>
+  deleteSavedProjectById: (id: string) => Promise<void>
+  duplicateSavedProjectById: (id: string) => Promise<void>
+  newProject: () => void
+  exportCurrentProjectZip: () => Promise<void>
+  exportCurrentProjectJson: () => Promise<void>
+  importProjectFile: (file: File) => Promise<void>
 
   // Editor files
   files: EditorFile[]
@@ -92,7 +146,149 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   selectedBoard: null,
   selectBoard: (id) => {
     const board = id ? getBoardById(id) ?? null : null
-    set({ selectedBoardId: id, selectedBoard: board })
+    const prev = get()
+    const boardConfig = board
+      ? getCompatibleConfig(prev.selectedBoard, board, prev.boardConfig)
+      : {}
+    // Fill missing supported options with the new board's defaults.
+    const defaults = board ? getDefaultConfig(board) : {}
+    set({ selectedBoardId: id, selectedBoard: board, boardConfig: { ...defaults, ...boardConfig } })
+  },
+
+  boardConfig: {},
+  setBoardConfig: (config) => set({ boardConfig: config }),
+  effectiveFqbn: () => {
+    const { selectedBoard, boardConfig } = get()
+    return selectedBoard ? buildFqbnWithConfig(selectedBoard.fqbn, boardConfig) : ''
+  },
+
+  autoLibraries: [],
+  unresolvedHeaders: [],
+
+  projectName: 'Untitled Project',
+  currentProjectId: null,
+  savedProjects: [],
+  projectError: null,
+
+  saveCurrentProject: async () => {
+    const s = get()
+    try {
+      const snapshot = {
+        id: s.currentProjectId ?? undefined,
+        name: s.projectName,
+        boardId: s.selectedBoardId,
+        boardConfig: s.boardConfig,
+        files: s.files.map((f) => ({ name: f.name, content: f.content })),
+        libraries: s.customLibraries,
+      }
+      const saved = s.currentProjectId
+        ? await saveSavedProject({ ...snapshot, id: s.currentProjectId, createdAt: Date.now(), updatedAt: Date.now() } as SavedProject)
+        : await createProject(s.projectName, snapshot)
+      set({ currentProjectId: saved.id, projectError: null })
+      await get().refreshSavedProjects()
+    } catch (err) {
+      set({ projectError: err instanceof Error ? err.message : String(err) })
+    }
+  },
+  loadProject: async (id) => {
+    try {
+      const p = await getSavedProject(id)
+      if (!p) { set({ projectError: `Project not found: ${id}` }); return }
+      const board = p.boardId ? getBoardById(p.boardId) ?? null : null
+      set({
+        projectName: p.name,
+        currentProjectId: p.id,
+        selectedBoardId: p.boardId,
+        selectedBoard: board,
+        boardConfig: board ? getCompatibleConfig(null, board, p.boardConfig) : {},
+        files: p.files.map((f) => ({ id: nanoid(), name: f.name, content: f.content, language: 'cpp', modified: false })),
+        activeFileId: null,
+        customLibraries: [...p.libraries],
+        projectError: null,
+      })
+      const files = get().files
+      if (files[0]) set({ activeFileId: files[0].id })
+    } catch (err) {
+      set({ projectError: err instanceof Error ? err.message : String(err) })
+    }
+  },
+  refreshSavedProjects: async () => {
+    try { set({ savedProjects: await listSavedProjects(), projectError: null }) }
+    catch (err) { set({ projectError: err instanceof Error ? err.message : String(err) }) }
+  },
+  renameCurrentProject: async (name) => {
+    const s = get()
+    if (!s.currentProjectId) { set({ projectName: name }); return }
+    try {
+      const renamed = await renameSavedProject(s.currentProjectId, name)
+      set({ projectName: renamed.name, projectError: null })
+      await get().refreshSavedProjects()
+    } catch (err) { set({ projectError: err instanceof Error ? err.message : String(err) }) }
+  },
+  deleteSavedProjectById: async (id) => {
+    try {
+      await deleteSavedProject(id)
+      if (get().currentProjectId === id) set({ currentProjectId: null })
+      await get().refreshSavedProjects()
+    } catch (err) { set({ projectError: err instanceof Error ? err.message : String(err) }) }
+  },
+  duplicateSavedProjectById: async (id) => {
+    try { await duplicateSavedProject(id); await get().refreshSavedProjects() }
+    catch (err) { set({ projectError: err instanceof Error ? err.message : String(err) }) }
+  },
+  newProject: () => {
+    const file = makeDefaultFile()
+    set({
+      projectName: 'Untitled Project', currentProjectId: null,
+      files: [file], activeFileId: file.id, customLibraries: [],
+      autoLibraries: [], unresolvedHeaders: [], boardConfig: {},
+      buildStatus: 'idle', buildStage: 'idle', buildLogs: [], artifacts: [],
+    })
+  },
+  exportCurrentProjectZip: async () => {
+    const s = get()
+    const blob = await exportProjectZip({
+      id: s.currentProjectId ?? nanoid(), name: s.projectName, boardId: s.selectedBoardId,
+      boardConfig: s.boardConfig, files: s.files.map((f) => ({ name: f.name, content: f.content })),
+      libraries: s.customLibraries, createdAt: Date.now(), updatedAt: Date.now(),
+    })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url; a.download = `${s.projectName.replace(/[^a-zA-Z0-9_-]+/g, '-') || 'project'}.zip`
+    a.click(); URL.revokeObjectURL(url)
+  },
+  exportCurrentProjectJson: async () => {
+    const s = get()
+    const json = exportProjectJson({
+      id: s.currentProjectId ?? nanoid(), name: s.projectName, boardId: s.selectedBoardId,
+      boardConfig: s.boardConfig, files: s.files.map((f) => ({ name: f.name, content: f.content })),
+      libraries: s.customLibraries, createdAt: Date.now(), updatedAt: Date.now(),
+    })
+    const blob = new Blob([json], { type: 'application/json' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url; a.download = `${s.projectName.replace(/[^a-zA-Z0-9_-]+/g, '-') || 'project'}.json`
+    a.click(); URL.revokeObjectURL(url)
+  },
+  importProjectFile: async (file) => {
+    try {
+      const imported = file.name.toLowerCase().endsWith('.zip')
+        ? await importProjectZip(file)
+        : importProjectJson(await file.text())
+      const board = imported.boardId ? getBoardById(imported.boardId) ?? null : null
+      set({
+        projectName: imported.name, currentProjectId: null,
+        selectedBoardId: imported.boardId, selectedBoard: board,
+        boardConfig: board ? getCompatibleConfig(null, board, imported.boardConfig) : {},
+        files: imported.files.map((f) => ({ id: nanoid(), name: f.name, content: f.content, language: 'cpp', modified: false })),
+        customLibraries: [...imported.libraries], projectError: null,
+      })
+      const files = get().files
+      if (files[0]) set({ activeFileId: files[0].id })
+    } catch (err) {
+      set({ projectError: err instanceof Error ? err.message : String(err) })
+      throw err
+    }
   },
 
   files: [makeDefaultFile()],
@@ -171,7 +367,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   },
 
   compileFirmware: async () => {
-    const { selectedBoard, files, customLibraries, appendLog } = get()
+    const { selectedBoard, files, customLibraries, boardConfig, appendLog } = get()
 
     // Clear previous timer if any
     if (pollingTimer) {
@@ -200,14 +396,37 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       return
     }
 
+    // 1b. Board config validation + effective FQBN (verified suffixes only)
+    const configCheck = validateBoardConfig(selectedBoard, boardConfig)
+    if (!configCheck.valid) {
+      set({ consolePanelOpen: true, animationState: 'failure', buildStatus: 'failure', buildStage: 'validating' })
+      appendLog('error', `  Board configuration invalid: ${configCheck.error}`)
+      return
+    }
+    const effectiveFqbn = buildFqbnWithConfig(selectedBoard.fqbn, boardConfig)
+
+    // 1c. Automatic library detection from #include directives
+    const detection = detectLibraries(
+      files.map((f) => ({ name: f.name, content: f.content })),
+      selectedBoard.family,
+    )
+    const allLibraries = mergeLibraries(detection.detected, customLibraries)
+    set({ autoLibraries: detection.detected, unresolvedHeaders: detection.unresolved })
+    if (detection.detected.length > 0) {
+      appendLog('info', `  Auto-detected libraries: ${detection.detected.map((d) => d.library).join(', ')}`)
+    }
+    if (detection.unresolved.length > 0) {
+      appendLog('warn', `  Unresolved headers (not installed, not guessed): ${detection.unresolved.join(', ')}`)
+    }
+
     // 2. Validate sketch
     const buildId = nanoid(12).toLowerCase()
     const buildPayload = {
       buildId,
       boardId: selectedBoard.id,
-      fqbn: selectedBoard.fqbn,
+      fqbn: effectiveFqbn,
       files: files.map((f) => ({ name: f.name, content: f.content })),
-      libraries: customLibraries,
+      libraries: allLibraries,
     }
 
     const validation = validateBuildRequest(buildPayload)
@@ -238,10 +457,10 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     appendLog('info', '━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━')
     appendLog('info', `  Build ID:     ${buildId}`)
     appendLog('info', `  Target Board: ${selectedBoard.name}`)
-    appendLog('info', `  Target FQBN:  ${selectedBoard.fqbn}`)
+    appendLog('info', `  Target FQBN:  ${effectiveFqbn}`)
     appendLog('info', `  Files:        ${files.length} (${files.map((f) => f.name).join(', ')})`)
-    if (customLibraries.length > 0) {
-      appendLog('info', `  Libraries:    ${customLibraries.join(', ')}`)
+    if (allLibraries.length > 0) {
+      appendLog('info', `  Libraries:    ${allLibraries.join(', ')}`)
     }
     appendLog('info', '  Validating sketch and connecting to build runner...')
 

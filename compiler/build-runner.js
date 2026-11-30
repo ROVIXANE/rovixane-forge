@@ -121,15 +121,27 @@ async function run() {
   }
 
   // 7. Install requested libraries if any
+  // Per-library results are tracked so a failed install is never silent:
+  // each attempt is logged, failures are summarised, and if compilation
+  // later fails the failed libraries are reported again (see section 8).
+  const installedLibraries = []
+  const failedLibraries = []
   if (libraries && libraries.length > 0) {
     log('info', `Resolving ${libraries.length} requested library dependencies...`)
     for (const lib of libraries) {
       log('info', `  Installing library: "${lib}"...`)
       try {
         execSync(`arduino-cli lib install "${lib}"`, { stdio: 'inherit' })
+        installedLibraries.push(lib)
+        log('success', `  Installed library: "${lib}"`)
       } catch (err) {
-        log('warn', `  Could not automatically install library "${lib}". Compilation will continue if included with core.`)
+        failedLibraries.push(lib)
+        log('warn', `  FAILED to install library "${lib}" (${err.message || 'arduino-cli lib install failed'}). Compilation will continue; it may fail if the sketch #includes this library.`)
       }
+    }
+    log('info', `Library install summary: ${installedLibraries.length} installed, ${failedLibraries.length} failed out of ${libraries.length} requested.`)
+    if (failedLibraries.length > 0) {
+      log('warn', `  Failed libraries: ${failedLibraries.map((l) => `"${l}"`).join(', ')}`)
     }
   }
 
@@ -158,6 +170,16 @@ async function run() {
 
   if (compileResult.status !== 0) {
     log('error', `Compilation failed with exit code ${compileResult.status} (${durationSec}s).`)
+    // Do not hide library install failures behind the compile error: if
+    // every requested library failed to install, the missing libraries are
+    // a likely cause of this failure, so say so explicitly.
+    if (failedLibraries.length > 0) {
+      if (libraries && failedLibraries.length === libraries.length) {
+        log('error', `All ${libraries.length} requested librar${libraries.length === 1 ? 'y' : 'ies'} failed to install: ${failedLibraries.map((l) => `"${l}"`).join(', ')}. The compilation failure may be caused by these missing libraries.`)
+      } else {
+        log('warn', `Note: ${failedLibraries.length} librar${failedLibraries.length === 1 ? 'y' : 'ies'} failed to install earlier: ${failedLibraries.map((l) => `"${l}"`).join(', ')}.`)
+      }
+    }
     process.exit(compileResult.status || 1)
   }
 
@@ -195,6 +217,13 @@ async function run() {
       } else if (filename.includes('boot_app0')) {
         fileType = 'boot_app'
         offset = '0xe000'
+      } else if (filename.includes('merged')) {
+        // *.merged.bin is a full flash image (bootloader + partitions +
+        // app concatenated), NOT an app binary. It must be flashed at
+        // 0x00000 as a whole, never at the app offset 0x10000, and must
+        // never be picked as the app binary for the flash command.
+        fileType = 'merged_image'
+        offset = '0x00000'
       } else {
         fileType = 'app_binary'
         offset = family === 'ESP8266' ? '0x00000' : '0x10000'
@@ -235,10 +264,15 @@ async function run() {
     if (partitions) flashCmd += ` 0x8000 ${partitions}`
     if (appBin) flashCmd += ` 0x10000 ${appBin}`
 
+    const merged = binFiles.find((f) => f.includes('merged'))
     flashInstructions = {
       tool: 'esptool.py',
       command: flashCmd,
-      notes: 'Connect your ESP32 board and hold the BOOT button while resetting to enter download mode.',
+      notes:
+        'Connect your ESP32 board and hold the BOOT button while resetting to enter download mode.' +
+        (merged
+          ? ` Alternatively, flash the complete image in one go: esptool.py --chip esp32 write_flash 0x00000 ${merged}`
+          : ''),
     }
   }
 
