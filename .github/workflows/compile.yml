@@ -100,24 +100,37 @@ jobs:
           BUILD_ID="${{ github.event.inputs.build_id || github.event.client_payload.build_id }}"
           WORK_DIR="build-${BUILD_ID}"
           OUTPUT_DIR="${WORK_DIR}/output"
-          
+          ZIP_PATH="${WORK_DIR}/firmware-${BUILD_ID}.zip"
+
           if [ ! -d "${OUTPUT_DIR}" ]; then
             echo "Error: Output directory not found at ${OUTPUT_DIR}"
             exit 1
           fi
 
-          # Create zip bundle for download
-          cd "${OUTPUT_DIR}"
-          zip -r "../firmware-${BUILD_ID}.zip" ./*
-          cd -
+          # The zip must contain the firmware binaries plus the manifest and
+          # flash instructions — nothing else, and it must live OUTSIDE
+          # output/ so it is never zipped into itself or re-uploaded loose.
+          if ! ls "${OUTPUT_DIR}"/*.bin >/dev/null 2>&1; then
+            echo "Error: No .bin firmware files found in ${OUTPUT_DIR}"
+            exit 1
+          fi
+          for REQUIRED_FILE in manifest.json FLASH_INSTRUCTIONS.md; do
+            if [ ! -f "${OUTPUT_DIR}/${REQUIRED_FILE}" ]; then
+              echo "Error: Required file ${REQUIRED_FILE} missing from ${OUTPUT_DIR}"
+              exit 1
+            fi
+          done
 
-          mv "${WORK_DIR}/firmware-${BUILD_ID}.zip" "${OUTPUT_DIR}/"
-          echo "Firmware package created."
+          # Zip from inside output/ so archive entries are top-level, and
+          # write the archive next to output/ (never inside it).
+          (cd "${OUTPUT_DIR}" && zip -r "../firmware-${BUILD_ID}.zip" ./*.bin manifest.json FLASH_INSTRUCTIONS.md)
+          echo "Firmware package created at ${ZIP_PATH}:"
+          unzip -l "${ZIP_PATH}"
 
       - name: Upload Firmware Artifacts
         uses: actions/upload-artifact@v4
         with:
           name: firmware-${{ github.event.inputs.build_id || github.event.client_payload.build_id }}
-          path: build-${{ github.event.inputs.build_id || github.event.client_payload.build_id }}/output/
+          path: build-${{ github.event.inputs.build_id || github.event.client_payload.build_id }}/firmware-${{ github.event.inputs.build_id || github.event.client_payload.build_id }}.zip
           retention-days: 1
           if-no-files-found: error
