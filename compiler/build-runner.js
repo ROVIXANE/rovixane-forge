@@ -71,20 +71,21 @@ async function run() {
 
   // 4. Setup working directory and sketch files
   const workDir = path.resolve(process.cwd(), `build-${buildId}`)
-  const sketchDir = path.join(workDir, 'sketch')
+  
+  // Arduino CLI strictly requires the sketch folder name to match the primary .ino file
+  const primaryIno = files.find((f) => f.name.endsWith('.ino'))
+  if (!primaryIno) {
+    log('error', 'No .ino file found in project')
+    process.exit(1)
+  }
+  const sketchFolderName = path.basename(primaryIno.name, '.ino')
+  const sketchDir = path.join(workDir, sketchFolderName)
   const outputDir = path.join(workDir, 'output')
   const buildTempDir = path.join(workDir, 'temp')
 
   fs.mkdirSync(sketchDir, { recursive: true })
   fs.mkdirSync(outputDir, { recursive: true })
   fs.mkdirSync(buildTempDir, { recursive: true })
-
-  // Find primary ino file name to name the directory appropriately if needed
-  const primaryIno = files.find((f) => f.name.endsWith('.ino'))
-  if (!primaryIno) {
-    log('error', 'No .ino file found in project')
-    process.exit(1)
-  }
 
   log('info', `Writing ${files.length} project source file(s)...`)
   for (const file of files) {
