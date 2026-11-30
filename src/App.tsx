@@ -7,8 +7,12 @@ import { DocsPage } from './pages/DocsPage'
 import { AboutPage } from './pages/AboutPage'
 
 export default function App() {
+  // import.meta.env.BASE_URL is '/' in dev and '/rovixane-forge/' in the
+  // GitHub Pages build (see vite.config.ts). Strip the trailing slash for
+  // the router basename so /studio etc. resolve under the subpath.
+  const basename = import.meta.env.BASE_URL.replace(/\/$/, '')
   return (
-    <BrowserRouter>
+    <BrowserRouter basename={basename}>
       <Routes>
         <Route path="/" element={<Layout />}>
           <Route index element={<HomePage />} />
