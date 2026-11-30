@@ -154,8 +154,8 @@ rovixane-forge/
 | Phase | Milestone | Description | Status |
 |:---:|:---|:---|:---:|
 | **1** | **Project Foundation** | Complete responsive UI, Monaco editor, board catalog, Forge animation engine, settings | **Completed** |
-| **2** | **Compilation Backend** | GitHub Actions remote build pipeline, real-time log streaming, firmware `.bin` downloads | *Next* |
-| **3** | **Project Management** | IndexedDB local sketch storage, ZIP project export, sample code templates | *Planned* |
+| **2** | **Compilation Backend** | GitHub Actions remote build pipeline, real-time log streaming, firmware `.bin` downloads | **Completed** |
+| **3** | **Project Management** | IndexedDB local sketch storage, ZIP project export, sample code templates | *In Progress* |
 | **4** | **Browser Flashing** | WebSerial / WebUSB in-browser flashing directly to connected boards | *Planned* |
 
 ---

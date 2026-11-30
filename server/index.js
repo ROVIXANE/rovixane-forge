@@ -12,7 +12,17 @@
 import http from 'node:http'
 import { URL } from 'node:url'
 import { execSync } from 'node:child_process'
-import { validateBuildRequest } from '../src/utils/buildValidation.ts'
+import { readFileSync } from 'node:fs'
+// Shared plain-JS validation (same implementation the browser bundle uses).
+// Plain Node cannot import the `.ts` frontend module, so the server loads
+// this `.js` module plus the board catalog snapshot in `src/data/boards.json`
+// (generated from `src/data/boards.ts`; kept in sync by a test).
+import { validateBuildRequest, createBoardResolver } from '../src/utils/buildValidation.shared.js'
+
+const BOARDS_CATALOG = JSON.parse(
+  readFileSync(new URL('../src/data/boards.json', import.meta.url), 'utf8'),
+)
+const resolveBoard = createBoardResolver(BOARDS_CATALOG)
 
 const PORT = parseInt(process.env.PORT || '3001', 10)
 const GITHUB_REPO = process.env.GITHUB_REPO || 'ROVIXANE/rovixane-forge'
@@ -103,7 +113,7 @@ async function handleBuildSubmit(req, res) {
     }
 
     // 1. Strict input validation
-    const validation = validateBuildRequest(payload)
+    const validation = validateBuildRequest(payload, resolveBoard)
     if (!validation.valid) {
       return sendError(res, 400, validation.error, { code: validation.code })
     }
@@ -187,20 +197,40 @@ async function findWorkflowRunForBuild(buildId) {
     if (matched) return matched
   }
 
-  // Find candidate runs
+  // Preferred match: the workflow run name contains the build id. The
+  // workflow run is named after the build, so this is the only reliable
+  // identifier when the run id was never recorded.
   for (const run of runs) {
     if (run.name && run.name.includes(buildId)) return run
-    // Check if run was created after the build was dispatched (within 10 minutes)
-    if (cached) {
+  }
+
+  // Fallback: match a run created shortly after dispatch. This is heuristic —
+  // another build dispatched in the same window could be picked — so log it
+  // loudly instead of silently returning a possibly-wrong run.
+  if (cached) {
+    for (const run of runs) {
       const runTime = new Date(run.created_at).getTime()
       if (Math.abs(runTime - cached.createdAt) < 10 * 60 * 1000) {
+        console.warn(
+          `[Rovixane Forge] findWorkflowRunForBuild(${buildId}): no run name matched; ` +
+            `falling back to time-window match (run ${run.id}, created ${run.created_at}). ` +
+            `This is a guess — prefer recording the run id at dispatch time.`,
+        )
         cached.runId = run.id
         return run
       }
     }
   }
 
-  return runs[0] || null
+  // No match at all: return null (callers report "queued / waiting") rather
+  // than silently returning runs[0], which could belong to another build.
+  if (runs.length > 0) {
+    console.warn(
+      `[Rovixane Forge] findWorkflowRunForBuild(${buildId}): no run matched by name, ` +
+        `run id, or dispatch time window; returning null instead of runs[0] (id ${runs[0].id}).`,
+    )
+  }
+  return null
 }
 
 async function handleBuildStatus(req, res, buildId) {
