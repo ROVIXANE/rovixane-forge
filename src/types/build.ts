@@ -4,10 +4,12 @@ export type BuildStage =
   | 'validating'
   | 'queued'
   | 'resolving'
+  | 'resolving_dependencies'
   | 'compiling'
   | 'packaging'
   | 'success'
-  | 'failure'
+  | 'failed'
+  | 'cancelled'
 
 export interface BuildFilePayload {
   name: string
@@ -61,7 +63,20 @@ export interface BuildManifest {
 
 export interface BuildStatusResponse {
   buildId: string
-  status: 'idle' | 'queued' | 'analyzing' | 'resolving' | 'compiling' | 'success' | 'failure'
+  status:
+    | 'idle'
+    | 'queued'
+    | 'preparing'
+    | 'resolving_dependencies'
+    | 'compiling'
+    | 'packaging'
+    | 'success'
+    | 'failed'
+    | 'cancelled'
+    // Legacy aliases the server used to send; the frontend accepts both.
+    | 'analyzing'
+    | 'resolving'
+    | 'failure'
   stage: BuildStage
   message?: string
   runId?: number

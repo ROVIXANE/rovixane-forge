@@ -11,7 +11,45 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
-import { execSync, spawnSync } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
+// Defense in depth: the runner re-validates the whole payload with the same
+// shared validator the API server uses. A workflow dispatched manually (or
+// by any future caller) bypasses the server gate, so the runner must not
+// trust build-payload.json — a forged FQBN, filename or library name must
+// fail here before it reaches any shell or compiler command.
+import {
+  validateBuildRequest,
+  createBoardResolver,
+} from '../src/utils/buildValidation.shared.js'
+
+const BOARDS_CATALOG = JSON.parse(
+  fs.readFileSync(new URL('../src/data/boards.json', import.meta.url), 'utf8'),
+)
+const resolveBoard = createBoardResolver(BOARDS_CATALOG)
+
+// Compile wall-clock cap (ms). The workflow also has timeout-minutes: 10;
+// the runner's own cap fires first so a hung compiler fails with a clear
+// message instead of being killed silently by the runner.
+const COMPILE_TIMEOUT_MS = 8 * 60 * 1000
+
+/**
+ * Run a command with argv (never a shell string), inheriting stdio so the
+ * real tool output lands in the workflow log. Throws on non-zero exit or
+ * spawn failure; returns stdout when captured.
+ */
+function runCmd(argv, { capture = false, timeoutMs = undefined } = {}) {
+  const result = spawnSync(argv[0], argv.slice(1), {
+    stdio: capture ? 'pipe' : 'inherit',
+    encoding: 'utf8',
+    timeout: timeoutMs,
+  })
+  if (result.error) throw new Error(`Failed to run "${argv.join(' ')}": ${result.error.message}`)
+  if (result.status !== 0) {
+    const detail = capture && result.stderr ? ` ${result.stderr.trim()}` : ''
+    throw new Error(`Command "${argv.join(' ')}" exited with code ${result.status}.${detail}`)
+  }
+  return capture ? result.stdout : ''
+}
 
 const CORE_URLS = {
   ESP8266: 'https://arduino.esp8266.com/stable/package_esp8266com_index.json',
@@ -50,6 +88,18 @@ async function run() {
     process.exit(1)
   }
 
+  // Re-validate the whole payload (FQBN allowlist, filenames, sizes,
+  // library names, verified board). The server already did this before
+  // dispatch, but this runner is the last gate before the compiler — a
+  // manually dispatched workflow must not bypass validation.
+  const validation = validateBuildRequest(request, resolveBoard)
+  if (!validation.valid) {
+    log('error', `Build payload failed validation: ${validation.error} (${validation.code})`)
+    process.exit(1)
+  }
+  request = validation.sanitizedRequest
+  log('info', 'Build payload re-validated against board catalog and FQBN allowlist.')
+
   const { buildId, boardId, fqbn, files, libraries } = request
   log('info', `Build ID:     ${buildId}`)
   log('info', `Target Board: ${boardId}`)
@@ -61,8 +111,9 @@ async function run() {
   const indexUrl = CORE_URLS[family]
 
   // 3. Verify Arduino CLI is available
+  let cliVersion
   try {
-    const cliVersion = execSync('arduino-cli version', { encoding: 'utf8' }).trim()
+    cliVersion = runCmd(['arduino-cli', 'version'], { capture: true }).trim()
     log('info', `Compiler:     ${cliVersion}`)
   } catch (err) {
     log('error', 'arduino-cli is not installed or not in PATH')
@@ -98,12 +149,12 @@ async function run() {
 
   // 5. Verify / Install required Arduino core
   log('info', `Verifying Arduino Core for ${family} (${packageArch})...`)
-  const coreList = execSync('arduino-cli core list', { encoding: 'utf8' })
+  const coreList = runCmd(['arduino-cli', 'core', 'list'], { capture: true })
 
   if (!coreList.includes(packageArch.split(':')[0])) {
     log('info', `Core ${packageArch} not present. Installing from ${indexUrl}...`)
-    execSync(`arduino-cli core update-index --additional-urls "${indexUrl}"`, { stdio: 'inherit' })
-    execSync(`arduino-cli core install ${packageArch} --additional-urls "${indexUrl}"`, { stdio: 'inherit' })
+    runCmd(['arduino-cli', 'core', 'update-index', '--additional-urls', indexUrl])
+    runCmd(['arduino-cli', 'core', 'install', packageArch, '--additional-urls', indexUrl])
   } else {
     log('info', `Core ${packageArch} is already installed.`)
   }
@@ -111,7 +162,7 @@ async function run() {
   // 6. Verify FQBN against installed core
   log('info', `Verifying target FQBN "${fqbn}" against installed definitions...`)
   try {
-    const boardCheck = execSync(`arduino-cli board details --fqbn "${fqbn}"`, { encoding: 'utf8' })
+    const boardCheck = runCmd(['arduino-cli', 'board', 'details', '--fqbn', fqbn], { capture: true })
     const boardNameMatch = boardCheck.match(/^Board name:\s+(.+)$/m)
     const detectedName = boardNameMatch ? boardNameMatch[1].trim() : boardId
     log('info', `Recognized board: ${detectedName}`)
@@ -131,7 +182,7 @@ async function run() {
     for (const lib of libraries) {
       log('info', `  Installing library: "${lib}"...`)
       try {
-        execSync(`arduino-cli lib install "${lib}"`, { stdio: 'inherit' })
+        runCmd(['arduino-cli', 'lib', 'install', lib])
         installedLibraries.push(lib)
         log('success', `  Installed library: "${lib}"`)
       } catch (err) {
@@ -164,11 +215,30 @@ async function run() {
   const compileResult = spawnSync(compileCmd[0], compileCmd.slice(1), {
     stdio: 'inherit',
     encoding: 'utf8',
+    timeout: COMPILE_TIMEOUT_MS,
   })
 
   const durationSec = ((Date.now() - startTime) / 1000).toFixed(1)
 
+  // The intermediate build directory holds only .o files and caches; the
+  // shipped firmware lives in output/. Remove it now so a failed or
+  // finished build leaves no large workspace behind.
+  const cleanupTemp = () => {
+    try {
+      fs.rmSync(buildTempDir, { recursive: true, force: true })
+    } catch {
+      // Best effort — the runner is ephemeral.
+    }
+  }
+
+  if (compileResult.error && compileResult.error.code === 'ETIMEDOUT') {
+    cleanupTemp()
+    log('error', `Compilation timed out after ${COMPILE_TIMEOUT_MS / 1000}s (cap ${COMPILE_TIMEOUT_MS / 60000} min).`)
+    process.exit(1)
+  }
+
   if (compileResult.status !== 0) {
+    cleanupTemp()
     log('error', `Compilation failed with exit code ${compileResult.status} (${durationSec}s).`)
     // Do not hide library install failures behind the compile error: if
     // every requested library failed to install, the missing libraries are
@@ -184,6 +254,7 @@ async function run() {
   }
 
   log('success', `Compilation succeeded in ${durationSec}s!`)
+  cleanupTemp()
 
   // 9. Inspect and package output artifacts
   log('info', 'Inspecting generated binaries...')

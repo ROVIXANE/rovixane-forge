@@ -16,9 +16,38 @@
 
 ---
 
-## 🎯 Phase 1: Project Foundation (Current)
+## 🎯 Status: Phase 3B — Real Compiler Backend (Current)
 
-Phase 1 establishes the production-quality frontend architecture and design language:
+**Live frontend:** https://rovixane.github.io/rovixane-forge/
+
+Phase 3B implements the genuine remote compiler. The frontend (Phase 1),
+board catalog + auto library detection (Phase 2), and GitHub Pages deploy
+(Phase 3A) are all in place; this phase adds the working backend:
+
+- **Real Arduino compilation** on ephemeral GitHub Actions runners
+  (Arduino CLI 1.3.1, ESP8266 core 3.1.2, ESP32 core 4.0.0). Verified:
+  ESP8266 Blink and ESP32 Blink compile in CI (runs #4 and #5) and produce
+  real downloadable firmware zips.
+- **Build API** (`server/index.js`, zero dependencies): `POST /api/build`,
+  `GET /api/build/:id`, `/logs`, `/artifacts`, `/download/:artifact`,
+  `POST /api/build/:id/cancel` — with spec states
+  (`queued/preparing/resolving_dependencies/compiling/packaging/success/failed/cancelled`),
+  per-IP rate limiting, a concurrent-build cap, and no fake progress.
+- **Library resolution**: `#include` scanning maps headers to Arduino
+  Library Registry names and installs them automatically; unknown headers
+  are reported honestly, never guessed.
+- **Security**: the browser never sees a token; the runner re-validates
+  every payload and uses argv-form commands only; builds expire (1 h in
+  memory, 1 day as artifacts); no login, no database, no build history.
+- **Honest backend state**: the compiler API server is not deployed to a
+  public host yet, so the live Studio still shows "backend not connected"
+  until one is. See `docs/deployment.md` — the code never fakes a compile.
+
+Docs: `docs/architecture.md`, `docs/compiler-backend.md`,
+`docs/deployment.md`, `docs/security.md`, `docs/troubleshooting.md`,
+`docs/PHASE-3B-AUDIT.md`.
+
+Phase 1 (below) established the production-quality frontend architecture and design language:
 
 - **Graphite & Electric Lime Accent Theme**: High-contrast, dark-mode engineering tool aesthetic.
 - **Home Page**: Hero section, chip family cards, interactive feature highlights, and workflow overview.
@@ -88,6 +117,16 @@ pnpm dev
 
 Visit `http://localhost:5173` in your browser.
 
+### Build API Server (local)
+
+The compiler backend runs separately. It needs a `GITHUB_TOKEN` to dispatch
+compiles (see `docs/deployment.md`); without one it still runs and answers
+health/validation honestly with `backendConfigured: false`.
+
+```bash
+GITHUB_TOKEN=ghp_... pnpm server   # http://localhost:3001
+```
+
 ### Production Build
 
 ```bash
@@ -155,6 +194,8 @@ rovixane-forge/
 |:---:|:---|:---|:---:|
 | **1** | **Project Foundation** | Complete responsive UI, Monaco editor, board catalog, Forge animation engine, settings | **Completed** |
 | **2** | **Compilation Backend** | GitHub Actions remote build pipeline, real-time log streaming, firmware `.bin` downloads | **Completed** |
+| **3A** | **GitHub Pages Deploy** | Automatic Pages deployment of the frontend on every push to `main` | **Completed** |
+| **3B** | **Real Compiler Backend** | Hardened runner + spec Build API + library resolution + verified ESP8266/ESP32 CI compiles | **Completed (code)** — the API server itself is not yet deployed to a public host |
 | **3** | **Project Management** | IndexedDB local sketch storage, ZIP project export, sample code templates | *In Progress* |
 | **4** | **Browser Flashing** | WebSerial / WebUSB in-browser flashing directly to connected boards | *Planned* |
 

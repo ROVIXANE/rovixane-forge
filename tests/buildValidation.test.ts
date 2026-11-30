@@ -63,6 +63,48 @@ describe('Build Request & Filename Safety Validation', () => {
     }
   })
 
+  it('accepts registry-style library names, with spaces and @version', () => {
+    const base = {
+      buildId: 'build-123456',
+      boardId: 'esp8266-nodemcuv2',
+      fqbn: 'esp8266:esp8266:nodemcuv2',
+      files: [{ name: 'main.ino', content: 'void setup() {} void loop() {}' }],
+    }
+    for (const libraries of [
+      ['ArduinoJson'],
+      ['Adafruit Unified Sensor'],
+      ['Servo@1.2.0'],
+      ['WiFiManager', 'PubSubClient@2.8'],
+    ]) {
+      const result = validateBuildRequest({ ...base, libraries })
+      expect(result.valid).toBe(true)
+    }
+  })
+
+  it('rejects library names that are URLs, paths, or shell injections', () => {
+    const base = {
+      buildId: 'build-123456',
+      boardId: 'esp8266-nodemcuv2',
+      fqbn: 'esp8266:esp8266:nodemcuv2',
+      files: [{ name: 'main.ino', content: 'void setup() {} void loop() {}' }],
+    }
+    for (const libraries of [
+      ['https://evil.example/x'],
+      ['../../etc/passwd'],
+      ['ArduinoJson"; rm -rf /; echo "'],
+      ['lib$(whoami)'],
+      ['lib`id`'],
+      ['lib;id'],
+      ['lib|id'],
+      ['.hidden'],
+      [''],
+    ]) {
+      const result = validateBuildRequest({ ...base, libraries })
+      expect(result.valid).toBe(false)
+      if (!result.valid) expect(result.code).toBe('INVALID_LIBRARY_NAME')
+    }
+  })
+
   it('rejects empty sketch or whitespace-only ino files', () => {
     const emptyPayload = {
       buildId: 'build-123456',
