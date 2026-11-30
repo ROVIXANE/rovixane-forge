@@ -1,0 +1,160 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  *, *::before, *::after {
+    box-sizing: border-box;
+  }
+
+  html {
+    scroll-behavior: smooth;
+  }
+
+  body {
+    @apply bg-forge-bg text-forge-text font-sans antialiased;
+    min-height: 100vh;
+    overflow-x: hidden;
+  }
+
+  ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+
+  ::-webkit-scrollbar-track {
+    @apply bg-forge-surface;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    @apply bg-forge-muted rounded-full;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    @apply bg-forge-text-dim;
+  }
+
+  /* Selection */
+  ::selection {
+    background: rgba(168, 255, 0, 0.2);
+    color: #e8eaf0;
+  }
+
+  /* Focus ring */
+  :focus-visible {
+    @apply outline-none ring-2 ring-forge-accent ring-offset-2 ring-offset-forge-bg;
+  }
+}
+
+@layer components {
+  .forge-card {
+    @apply bg-forge-surface border border-forge-border rounded-lg;
+  }
+
+  .forge-panel {
+    @apply bg-forge-panel border border-forge-border rounded-lg;
+  }
+
+  .btn-primary {
+    @apply bg-forge-accent text-forge-bg font-semibold px-4 py-2 rounded-md 
+           hover:bg-forge-accent-dim transition-colors duration-150
+           focus-visible:ring-forge-accent disabled:opacity-40 disabled:cursor-not-allowed
+           text-sm;
+  }
+
+  .btn-secondary {
+    @apply bg-transparent border border-forge-border text-forge-text font-medium px-4 py-2 rounded-md 
+           hover:border-forge-accent hover:text-forge-accent transition-colors duration-150
+           focus-visible:ring-forge-accent disabled:opacity-40 disabled:cursor-not-allowed
+           text-sm;
+  }
+
+  .btn-ghost {
+    @apply bg-transparent text-forge-text-dim font-medium px-3 py-2 rounded-md 
+           hover:bg-forge-panel hover:text-forge-text transition-colors duration-150
+           text-sm;
+  }
+
+  .btn-danger {
+    @apply bg-transparent border border-forge-error text-forge-error font-medium px-4 py-2 rounded-md 
+           hover:bg-forge-error hover:text-white transition-colors duration-150
+           text-sm;
+  }
+
+  .input-forge {
+    @apply bg-forge-panel border border-forge-border rounded-md px-3 py-2 text-sm
+           text-forge-text placeholder-forge-text-dim
+           focus:outline-none focus:border-forge-accent focus:ring-1 focus:ring-forge-accent
+           transition-colors duration-150 w-full;
+  }
+
+  .label-forge {
+    @apply text-xs font-medium text-forge-text-dim uppercase tracking-wider;
+  }
+
+  .accent-dot {
+    @apply inline-block w-1.5 h-1.5 rounded-full bg-forge-accent;
+  }
+
+  .circuit-line {
+    stroke: #a8ff00;
+    stroke-width: 1;
+    fill: none;
+  }
+
+  .status-badge {
+    @apply inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-xs font-medium;
+  }
+
+  .status-badge-warning {
+    @apply status-badge bg-yellow-500/10 text-yellow-400 border border-yellow-500/20;
+  }
+
+  .status-badge-success {
+    @apply status-badge bg-green-500/10 text-green-400 border border-green-500/20;
+  }
+
+  .status-badge-error {
+    @apply status-badge bg-red-500/10 text-red-400 border border-red-500/20;
+  }
+
+  .status-badge-info {
+    @apply status-badge bg-blue-500/10 text-blue-400 border border-blue-500/20;
+  }
+
+  .status-badge-accent {
+    @apply status-badge bg-forge-accent/10 text-forge-accent border border-forge-accent/20;
+  }
+
+  .status-badge-muted {
+    @apply status-badge bg-forge-muted/10 text-forge-text-dim border border-forge-border;
+  }
+}
+
+/* Reduced motion support */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* Monaco editor container fixes */
+.monaco-editor-wrapper {
+  min-height: 0;
+  flex: 1;
+}
+
+/* Circuit pattern overlay */
+.bg-circuit {
+  background-image: url("data:image/svg+xml,%3Csvg width='60' height='60' viewBox='0 0 60 60' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='none' fill-rule='evenodd'%3E%3Cg fill='%23a8ff00' fill-opacity='0.025'%3E%3Cpath d='M36 34v-4h-2v4h-4v2h4v4h2v-4h4v-2h-4zm0-30V0h-2v4h-4v2h4v4h2V6h4V4h-4zM6 34v-4H4v4H0v2h4v4h2v-4h4v-2H6zM6 4V0H4v4H0v2h4v4h2V6h4V4H6z'/%3E%3C/g%3E%3C/g%3E%3C/svg%3E");
+}
+
+/* Text gradient */
+.text-gradient-accent {
+  background: linear-gradient(135deg, #a8ff00, #7acc00);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+}
