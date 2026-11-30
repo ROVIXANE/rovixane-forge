@@ -27,27 +27,31 @@ pnpm build    # runs tsc && vite build; output goes to dist/
 
 ### Publish
 
-There is currently **no GitHub Pages deploy workflow in this repository**
-(the only workflow in `.github/workflows/` is `compile.yml`, the firmware
-build pipeline). To publish the frontend on GitHub Pages you need to add
-one — for example a workflow that runs `pnpm install` and `pnpm build`
-and deploys `dist/` with `actions/deploy-pages`, or the equivalent manual
-`gh-pages` step. Until that workflow exists, deploying is a manual step,
-not something that happens on push.
+The frontend deploys automatically via
+`.github/workflows/deploy-pages.yml` on every push to `main` (and manually
+via **Actions → Deploy to GitHub Pages → Run workflow**). The workflow
+installs dependencies, runs tests + `tsc --noEmit`, builds with
+`GITHUB_PAGES=true` (so Vite uses base `/rovixane-forge/`), and deploys
+`dist/` with the official `actions/deploy-pages` flow (artifact upload,
+`pages: write` + `id-token: write` permissions, `github-pages`
+environment, one deployment at a time).
 
-When adding Pages deployment, remember:
+Live site: **https://rovixane.github.io/rovixane-forge/**
+
+When adding or changing Pages deployment, remember:
 
 - Set the Vite `base` in `vite.config.ts` to match the Pages URL path
   (for example `/rovixane-forge/` for a project site). The config
-  currently sets **no `base`**, so it assumes the site is served from
-  the domain root.
+  currently sets base `/rovixane-forge/` only when `GITHUB_PAGES=true`
+  (the deploy workflow sets it); local dev keeps base `/`.
 - The app uses React Router (`react-router-dom` v6) with client-side
-  routes (`/`, `/studio`, `/boards`, `/docs`, `/about`). GitHub Pages
+  routes (`/`, `/studio`, `/boards`, `/docs`, `/about`) and
+  `BrowserRouter basename` from `import.meta.env.BASE_URL`. GitHub Pages
   serves static files only and returns 404 for a direct visit or refresh
-  on a client-side route. **SPA routing note:** add a `public/404.html`
-  that redirects back to `index.html` (the standard GitHub Pages SPA
-  fallback) or switch the router to hash routing. No `404.html` exists
-  in `public/` today, so deep links will 404 until one is added.
+  on a client-side route, so the SPA fallback is in place: `public/404.html`
+  redirects to the app root with the path encoded in the query string,
+  and a small script in `index.html` restores the real route. Do not
+  remove either half of that pair.
 
 ### Frontend ↔ backend connection
 
