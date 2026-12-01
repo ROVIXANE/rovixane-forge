@@ -124,6 +124,7 @@ export type ForgeAnimationState =
   | 'source-analysis'
   | 'dependency-resolution'
   | 'compilation'
+  | 'packaging'
   | 'success'
   | 'failure'
 

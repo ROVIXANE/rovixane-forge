@@ -1,5 +1,6 @@
 import { useRef, useEffect, useState } from 'react'
 import { useStudioStore } from '../../stores/studioStore'
+import { ForgeEngine } from '../forge/ForgeEngine'
 import {
   X,
   Trash2,
@@ -12,7 +13,6 @@ import {
   Cpu,
   AlertCircle,
   CheckCircle2,
-  Loader2,
 } from 'lucide-react'
 import type { BuildLogEntry } from '../../types'
 
@@ -32,11 +32,27 @@ const LEVEL_PREFIX: Record<BuildLogEntry['level'], string> = {
   success: '[DONE]',
 }
 
+function useIsSmallScreen() {
+  const [small, setSmall] = useState(
+    () => typeof window !== 'undefined' && window.matchMedia('(max-width: 640px)').matches,
+  )
+  useEffect(() => {
+    const mq = window.matchMedia('(max-width: 640px)')
+    const onChange = () => setSmall(mq.matches)
+    mq.addEventListener('change', onChange)
+    return () => mq.removeEventListener('change', onChange)
+  }, [])
+  return small
+}
+
 export function BuildConsole() {
   const {
     buildLogs,
     buildStatus,
     buildStage,
+    animationState,
+    failedStage,
+    autoLibraries,
     selectedBoard,
     artifacts,
     workflowUrl,
@@ -44,6 +60,7 @@ export function BuildConsole() {
     clearBuild,
     toggleConsolePanel,
   } = useStudioStore()
+  const isSmallScreen = useIsSmallScreen()
 
   const bottomRef = useRef<HTMLDivElement>(null)
   const [copied, setCopied] = useState(false)
@@ -87,8 +104,6 @@ export function BuildConsole() {
     URL.revokeObjectURL(url)
   }
 
-  const isBuilding = buildStatus === 'compiling' || buildStatus === 'queued'
-
   return (
     <div className="flex flex-col h-full bg-forge-navy">
       {/* Console toolbar */}
@@ -118,7 +133,6 @@ export function BuildConsole() {
                       : 'bg-blue-500/10 border-blue-500/30 text-blue-400'
               }`}
             >
-              {isBuilding && <Loader2 size={10} className="animate-spin" />}
               {buildStatus === 'success' && <CheckCircle2 size={10} />}
               {buildStatus === 'failed' && <AlertCircle size={10} />}
               {buildStage}
@@ -206,8 +220,20 @@ export function BuildConsole() {
         </div>
       </div>
 
-      {/* Console output stream */}
-      <div className="flex-1 overflow-y-auto p-3 font-mono text-xs space-y-0.5 select-text">
+      {/* Forge Engine + console output stream */}
+      <div className="flex flex-1 overflow-hidden">
+        {/* Forge Engine — the build's live visual state, driven by real stages */}
+        <div className="w-[128px] sm:w-[188px] flex-shrink-0 border-r border-forge-border flex items-center justify-center overflow-hidden py-2">
+          <ForgeEngine
+            state={animationState}
+            size={isSmallScreen ? 110 : 150}
+            dependencyCount={autoLibraries.length}
+            failedStage={failedStage}
+            artifacts={artifacts}
+            onRetry={compileFirmware}
+          />
+        </div>
+        <div className="flex-1 overflow-y-auto p-3 font-mono text-xs space-y-0.5 select-text">
         {buildLogs.length === 0 ? (
           <div className="text-forge-text-dim italic leading-relaxed">
             // Real compiler logs will stream here during compilation.
@@ -234,7 +260,8 @@ export function BuildConsole() {
             </div>
           ))
         )}
-        <div ref={bottomRef} />
+          <div ref={bottomRef} />
+        </div>
       </div>
     </div>
   )

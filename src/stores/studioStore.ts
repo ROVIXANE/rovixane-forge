@@ -111,6 +111,8 @@ interface StudioState {
   // Build state
   buildStatus: BuildStatus
   buildStage: BuildStage
+  /** The stage the build was in when it failed (null when no failure). */
+  failedStage: BuildStage | null
   activeBuildId: string | null
   buildLogs: BuildLogEntry[]
   buildResult: BuildResult | null
@@ -147,6 +149,29 @@ const makeDefaultFile = (): EditorFile => ({
 })
 
 let pollingTimer: ReturnType<typeof setInterval> | null = null
+
+/**
+ * Map a live backend stage onto the Forge Engine animation state.
+ * Pure function (tested in tests/forgeEngine.test.ts). Packaging is its
+ * own state — it must never masquerade as compilation — and unknown or
+ * legacy values fall back to power-activation ("still working") rather
+ * than inventing a stage.
+ */
+export function mapLiveStageToAnimation(liveStatus: string): ForgeAnimationState {
+  switch (liveStatus) {
+    case 'resolving_dependencies':
+      return 'dependency-resolution'
+    case 'packaging':
+      return 'packaging'
+    case 'compiling':
+      return 'compilation'
+    case 'preparing':
+    case 'queued':
+      return 'power-activation'
+    default:
+      return 'power-activation'
+  }
+}
 
 export const useStudioStore = create<StudioState>((set, get) => ({
   selectedBoardId: null,
@@ -336,6 +361,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   // Initial build states
   buildStatus: 'idle',
   buildStage: 'idle',
+  failedStage: null,
   activeBuildId: null,
   buildLogs: [],
   buildResult: null,
@@ -384,7 +410,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
 
     // 1. Board check
     if (!selectedBoard) {
-      set({ consolePanelOpen: true, animationState: 'failure', buildStatus: 'failed', buildStage: 'validating' })
+      set({ consolePanelOpen: true, animationState: 'failure', buildStatus: 'failed', buildStage: 'validating', failedStage: 'validating' })
       appendLog('error', '━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━')
       appendLog('error', '  Compilation Blocked: No Target Board Selected')
       appendLog('error', '━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━')
@@ -394,7 +420,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
 
     if (!isBoardCompilationSupported(selectedBoard)) {
       const reason = getCompilationBlockReason(selectedBoard)
-      set({ consolePanelOpen: true, animationState: 'failure', buildStatus: 'failed', buildStage: 'validating' })
+      set({ consolePanelOpen: true, animationState: 'failure', buildStatus: 'failed', buildStage: 'validating', failedStage: 'validating' })
       appendLog('error', '━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━')
       appendLog('error', `  Compilation Blocked: ${selectedBoard.name}`)
       appendLog('error', '━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━')
@@ -406,13 +432,17 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     // 1b. Board config validation + effective FQBN (verified suffixes only)
     const configCheck = validateBoardConfig(selectedBoard, boardConfig)
     if (!configCheck.valid) {
-      set({ consolePanelOpen: true, animationState: 'failure', buildStatus: 'failed', buildStage: 'validating' })
+      set({ consolePanelOpen: true, animationState: 'failure', buildStatus: 'failed', buildStage: 'validating', failedStage: 'validating' })
       appendLog('error', `  Board configuration invalid: ${configCheck.error}`)
       return
     }
     const effectiveFqbn = buildFqbnWithConfig(selectedBoard.fqbn, boardConfig)
 
-    // 1c. Automatic library detection from #include directives
+    // 1c. Automatic library detection from #include directives.
+    // This plus the sketch validation below IS the source-analysis phase
+    // (a real event, not a staged animation): the engine shows it only
+    // while this code runs, then the dispatch moves it to power-up.
+    set({ animationState: 'source-analysis', buildStage: 'validating' })
     const detection = detectLibraries(
       files.map((f) => ({ name: f.name, content: f.content })),
       selectedBoard.family,
@@ -438,7 +468,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
 
     const validation = validateBuildRequest(buildPayload)
     if (!validation.valid) {
-      set({ consolePanelOpen: true, animationState: 'failure', buildStatus: 'failed', buildStage: 'validating' })
+      set({ consolePanelOpen: true, animationState: 'failure', buildStatus: 'failed', buildStage: 'validating', failedStage: 'validating' })
       appendLog('error', '━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━')
       appendLog('error', '  Sketch Validation Failed')
       appendLog('error', '━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━')
@@ -451,6 +481,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       consolePanelOpen: true,
       buildStatus: 'queued',
       buildStage: 'preparing',
+      failedStage: null,
       animationState: 'power-activation',
       activeBuildId: buildId,
       artifacts: [],
@@ -512,7 +543,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
           return
         }
 
-        set({ buildStatus: 'failed', buildStage: 'failed', animationState: 'failure' })
+        set({ buildStatus: 'failed', buildStage: 'failed', animationState: 'failure', failedStage: 'preparing' })
         appendLog('error', `Build dispatch error: ${data.error || 'Server error'}`)
         return
       }
@@ -558,7 +589,8 @@ export const useStudioStore = create<StudioState>((set, get) => ({
             clearInterval(pollingTimer)
             pollingTimer = null
           }
-          set({ buildStatus: 'failed', buildStage: 'failed', animationState: 'failure' })
+          const stageAtFailure = get().buildStage
+          set({ buildStatus: 'failed', buildStage: 'failed', animationState: 'failure', failedStage: stageAtFailure })
           appendLog('error', 'Build not found on the server (it may have expired). Retry the build.')
           return
         }
@@ -583,14 +615,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
             set({
               buildStatus: liveStatus === 'queued' ? 'queued' : 'compiling',
               buildStage: (liveStage === 'failure' ? 'failed' : liveStage) as BuildStage,
-              animationState:
-                liveStatus === 'resolving_dependencies'
-                  ? 'dependency-resolution'
-                  : liveStatus === 'packaging'
-                    ? 'compilation'
-                    : liveStatus === 'compiling'
-                      ? 'compilation'
-                      : 'power-activation',
+              animationState: mapLiveStageToAnimation(liveStatus),
             })
           } else if (statusData.status === 'success') {
             if (pollingTimer) {
@@ -626,6 +651,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
               buildStatus: 'failed',
               buildStage: 'failed',
               animationState: 'failure',
+              failedStage: get().buildStage,
             })
             appendLog('error', '━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━')
             appendLog('error', '  Firmware Compilation Failed on Runner')
@@ -668,7 +694,8 @@ export const useStudioStore = create<StudioState>((set, get) => ({
           clearInterval(pollingTimer)
           pollingTimer = null
         }
-        set({ buildStatus: 'failed', buildStage: 'failed', animationState: 'failure' })
+        const stageAtTimeout = get().buildStage
+        set({ buildStatus: 'failed', buildStage: 'failed', animationState: 'failure', failedStage: stageAtTimeout })
         appendLog('error', 'Build polling timed out after 8 minutes.')
       }
     }, 2500)
@@ -704,6 +731,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     set({
       buildStatus: 'idle',
       buildStage: 'idle',
+      failedStage: null,
       buildLogs: [],
       buildResult: null,
       animationState: 'idle',

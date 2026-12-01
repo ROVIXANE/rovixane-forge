@@ -9,6 +9,7 @@ const STATES: { state: ForgeAnimationState; label: string }[] = [
   { state: 'source-analysis', label: 'Analysis' },
   { state: 'dependency-resolution', label: 'Dependencies' },
   { state: 'compilation', label: 'Compiling' },
+  { state: 'packaging', label: 'Packaging' },
   { state: 'success', label: 'Success' },
   { state: 'failure', label: 'Failure' },
 ]
