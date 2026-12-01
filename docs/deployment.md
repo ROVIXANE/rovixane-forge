@@ -44,13 +44,15 @@ must be `true`.
 
 ### Frontend ↔ backend wiring
 
-The Pages frontend calls `/api/...` relative URLs. That works only when the
-frontend and the API share an origin (local dev with the Vite proxy, or a
-host that serves both). For a separately hosted API, set the API base URL in
-the frontend (currently the store uses relative `/api/...`; a `VITE_API_URL`
-prefix is the intended change — not yet implemented) or put a reverse proxy
-in front of both. Until the API is reachable, the Studio shows the honest
-"backend not connected" banner and Compile explains what is missing.
+The Pages frontend calls the build API through `VITE_API_URL` (see
+`src/stores/studioStore.ts`: `API_BASE` + `api()`). With it unset, calls stay
+relative `/api/...` — that works only when the frontend and the API share an
+origin (local dev with the Vite proxy, or a host that serves both). For a
+separately hosted API, set `VITE_API_URL=https://<api-host>` when building
+the Pages site (no trailing slash); health, submit, status, logs, cancel and
+the firmware download link all follow it. Until the API is reachable, the
+Studio shows the honest "backend not connected" banner and Compile explains
+what is missing.
 
 ### Free hosting options (unverified — pick one and verify)
 
