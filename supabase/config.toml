@@ -1,0 +1,11 @@
+# ROVIXANE FORGE — Supabase Edge Function config.
+#
+# The API is public by design (no login, no accounts — same as the Node
+# server), so JWT verification MUST stay off: the browser calls this
+# function with no Authorization header. Do not enable verify_jwt.
+# No secrets live here. GITHUB_TOKEN is set separately with:
+#   supabase secrets set GITHUB_TOKEN=...
+# SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY are auto-injected by Supabase.
+
+[functions.api]
+verify_jwt = false
