@@ -834,7 +834,11 @@ export function createHandler(
     }
 
     const url = new URL(req.url);
-    const pathname = url.pathname;
+    // Supabase serves this function at /functions/v1/<name>/..., so the
+    // live pathname is e.g. /functions/v1/api/api/health while local
+    // `deno run` and the tests call /api/health directly. Strip the
+    // platform prefix so both shapes route the same way.
+    const pathname = url.pathname.replace(/^\/functions\/v1\/[^/]+/, "") || "/";
 
     if (req.method === "GET" && pathname === "/api/health") {
       return handleHealth();
