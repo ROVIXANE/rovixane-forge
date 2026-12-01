@@ -80,9 +80,10 @@ export function StudioPage() {
   return (
     <div className="flex flex-col h-[calc(100vh-56px)] overflow-hidden bg-forge-bg">
       {/* Studio toolbar */}
-      <div className="flex items-center gap-2 px-3 py-2 border-b border-forge-border bg-forge-surface flex-shrink-0 overflow-x-auto">
-        {/* Board selector */}
-        <div className="flex-1 min-w-0 max-w-xs sm:max-w-sm">
+      <div className="flex flex-wrap items-center gap-2 px-3 py-2 border-b border-forge-border bg-forge-surface flex-shrink-0">
+        {/* Board selector — its own full-width row on phones, so the
+            button is never squeezed into a tiny wrapped box */}
+        <div className="w-full sm:w-auto sm:flex-1 sm:min-w-0 sm:max-w-sm">
           <BoardSelector />
         </div>
 

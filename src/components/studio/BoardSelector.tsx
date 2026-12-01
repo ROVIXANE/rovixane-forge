@@ -85,7 +85,7 @@ export function BoardSelector() {
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -4 }}
               transition={{ duration: 0.15 }}
-              className="absolute top-full mt-1 left-0 z-50 w-full min-w-[300px] bg-forge-surface border border-forge-border rounded-lg shadow-2xl overflow-hidden"
+              className="absolute top-full mt-1 left-0 z-50 w-full min-w-[280px] sm:min-w-[300px] bg-forge-surface border border-forge-border rounded-lg shadow-2xl overflow-hidden"
             >
               {/* Search */}
               <div className="p-2 border-b border-forge-border">
