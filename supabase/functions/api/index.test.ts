@@ -269,6 +269,17 @@ Deno.test("GET /api/health reports phase3b and the configured limits", async () 
   assertEquals(limits.maxConcurrentBuilds, 10);
 });
 
+Deno.test("routes work under the live Supabase path prefix /functions/v1/api", async () => {
+  // Regression: the first live deploy 404'd every route because Supabase
+  // serves the function at /functions/v1/api/... while the router only
+  // matched bare /api/... paths. Both shapes must route the same way.
+  const { res, data } = await call("/functions/v1/api/api/health");
+  assertEquals(res.status, 200);
+  assertStringIncludes(data.version as string, "phase3b");
+  const unknown = await call("/functions/v1/api/api/nope");
+  assertEquals(unknown.res.status, 404);
+});
+
 Deno.test("POST /api/build dispatches a valid build with 202", async () => {
   const { res, data } = await call("/api/build", {
     method: "POST",
