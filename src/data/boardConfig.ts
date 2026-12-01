@@ -24,13 +24,18 @@ import type { BoardSpec } from '../types'
  * esp32 core 4.0.0 — checked with `arduino-cli board details`):
  * - ESP8266: flash size is `eesz` (no `1M0`), upload speed is `baud`,
  *   debug is `dbg`, and there is NO CpuFreq menu (fixed by crystal).
+ *   There are also NO FlashFreq / FlashMode menus in the ESP8266 core —
+ *   flash frequency/mode are fixed board properties, so those options
+ *   are display-only for ESP8266 and never emitted into an FQBN.
  * - ESP32: CPU frequency key is `CPUFreq` (not `CpuFreq`); FlashMode is
  *   dio/qio only; H2 has no CPUFreq menu; S3 USBMode=default/hwcdc.
  * Deliberately EXCLUDED (UNVERIFIED for these cores / vary per board, so
  * never offered here until verified against boards.txt):
  * - ESP8266: ResetMethod, LwIPVariant, VTables, Exceptions, EraseFlash,
- *   IwIP / SSL options, `eesz` values for 16 MB boards other than the
- *   generic 1 MB / 4 MB sets below (e.g. D1 Mini Pro 16 MB splits).
+ *   IwIP / SSL options, FlashFreq / FlashMode (no such menus in the
+ *   ESP8266 core — fixed board properties), `eesz` values for 16 MB
+ *   boards other than the generic 1 MB / 4 MB sets below (e.g. D1 Mini
+ *   Pro 16 MB splits).
  * - ESP32: EraseFlash, JTAGAdapter, LoopCore, Events, ArduinoRunsOn,
  *   PSRAM speed/mode sub-menus, `USBMode` for chips other than S3,
  *   `PartitionScheme` 16 MB variants (none exist in core 4.0.0),
@@ -239,11 +244,17 @@ export function getConfigOptionsForBoard(board: BoardSpec | null | undefined): C
   }
 
   // ── Flash frequency / mode ──
+  // ESP8266 core 3.1.2 has NO FlashFreq / FlashMode menus (verified with
+  // `arduino-cli board details` — it rejects FQBNs containing them, which
+  // broke every ESP8266 compile from the Studio). Flash frequency/mode
+  // are fixed board properties on ESP8266, so these options are
+  // display-only here and never reach an FQBN.
   const flashFreq: ConfigOption = is8266
     ? {
         key: 'flashFreq', label: 'Flash frequency',
+        hint: 'ESP8266 flash frequency is fixed by the board — no menu option in the Arduino core, shown for reference only.',
         values: [mhz('40'), mhz('80')], default: '40',
-        supported: knownCore, fqbnKey: knownCore ? 'FlashFreq' : null, verified: knownCore,
+        supported: false, fqbnKey: null, verified: false,
       }
     : {
         key: 'flashFreq', label: 'Flash frequency',
@@ -254,8 +265,9 @@ export function getConfigOptionsForBoard(board: BoardSpec | null | undefined): C
   const flashMode: ConfigOption = is8266
     ? {
         key: 'flashMode', label: 'Flash mode',
+        hint: 'ESP8266 flash mode is fixed by the board — no menu option in the Arduino core, shown for reference only.',
         values: [v('dio', 'DIO'), v('dout', 'DOUT'), v('qio', 'QIO'), v('qout', 'QOUT')],
-        default: 'dio', supported: knownCore, fqbnKey: knownCore ? 'FlashMode' : null, verified: knownCore,
+        default: 'dio', supported: false, fqbnKey: null, verified: false,
       }
     : {
         key: 'flashMode', label: 'Flash mode',
@@ -420,11 +432,10 @@ export function getDefaultConfig(board: BoardSpec | null | undefined): BoardConf
  */
 const CORE_ALLOWLIST: Record<string, Record<string, string[]>> = {
   // Verified against esp8266 core 3.1.2 boards.txt: flash size is `eesz`
-  // (no 1M0), upload speed is `baud`, debug is `dbg`, no CpuFreq menu.
+  // (no 1M0), upload speed is `baud`, debug is `dbg`, no CpuFreq menu,
+  // no FlashFreq / FlashMode menus (fixed board properties).
   'esp8266:esp8266': {
     eesz: ['4M', '4M1M', '4M2M', '4M3M', '1M', '1M64', '1M128', '1M144', '1M192', '1M256', '1M512'],
-    FlashFreq: ['20', '26', '40', '80'],
-    FlashMode: ['dio', 'dout', 'qio', 'qout'],
     baud: ['115200', '230400', '460800', '921600'],
     dbg: ['Disabled', 'Serial', 'Serial1'],
   },
@@ -448,10 +459,10 @@ const CORE_ALLOWLIST: Record<string, Record<string, string[]>> = {
 function fqbnKeyForOptionKey(core: string, optionKey: string): string | null {
   const map: Record<string, Record<string, string>> = {
     'esp8266:esp8266': {
-      flashSize: 'eesz', flashFreq: 'FlashFreq', flashMode: 'FlashMode',
+      flashSize: 'eesz',
       uploadSpeed: 'baud', debug: 'dbg',
-      // NOTE: cpuFreq is deliberately absent — no such menu in the
-      // ESP8266 core, never emitted.
+      // NOTE: cpuFreq, flashFreq and flashMode are deliberately absent —
+      // no such menus in the ESP8266 core, never emitted.
     },
     'esp32:esp32': {
       flashSize: 'FlashSize', flashFreq: 'FlashFreq', flashMode: 'FlashMode',
