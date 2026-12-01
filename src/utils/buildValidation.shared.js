@@ -104,11 +104,10 @@ export function isValidFQBNFormat(fqbn) {
  */
 export const FQBN_CONFIG_ALLOWLIST = {
   // Verified against esp8266 core 3.1.2 boards.txt: `eesz`/`baud`/`dbg`,
-  // no CpuFreq menu, no 1M0. Keep in sync with boardConfig.ts.
+  // no CpuFreq menu, no FlashFreq/FlashMode menus, no 1M0.
+  // Keep in sync with boardConfig.ts.
   'esp8266:esp8266': {
     eesz: ['4M', '4M1M', '4M2M', '4M3M', '1M', '1M64', '1M128', '1M144', '1M192', '1M256', '1M512'],
-    FlashFreq: ['20', '26', '40', '80'],
-    FlashMode: ['dio', 'dout', 'qio', 'qout'],
     baud: ['115200', '230400', '460800', '921600'],
     dbg: ['Disabled', 'Serial', 'Serial1'],
   },

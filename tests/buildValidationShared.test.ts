@@ -97,6 +97,18 @@ describe('Shared build validation module (plain JS, server + browser)', () => {
     const board = resolveBoard('esp8266-nodemcuv2')!
     // Real ESP8266 menu keys (core 3.1.2 boards.txt): eesz / baud / dbg.
     expect(isFqbnForBoard('esp8266:esp8266:nodemcuv2:eesz=4M,baud=921600', board)).toBe(true)
+    // Regression: the exact FQBN the Studio sent in the failed live
+    // end-to-end test (run #7) — FlashFreq/FlashMode are not ESP8266
+    // menus, so the runner rejected it. The fixed suffix is accepted.
+    expect(
+      isFqbnForBoard(
+        'esp8266:esp8266:nodemcuv2:eesz=4M,FlashFreq=40,FlashMode=dio,baud=115200,dbg=Disabled',
+        board,
+      ),
+    ).toBe(false)
+    expect(
+      isFqbnForBoard('esp8266:esp8266:nodemcuv2:eesz=4M,baud=115200,dbg=Disabled', board),
+    ).toBe(true)
     expect(isFqbnForBoard('esp8266:esp8266:nodemcuv2:FlashSize=4M', board)).toBe(false)
     expect(isFqbnForBoard('esp8266:esp8266:nodemcuv2:CpuFreq=160', board)).toBe(false)
     expect(isFqbnForBoard('esp8266:esp8266:nodemcuv2:PartitionScheme=default', board)).toBe(false)

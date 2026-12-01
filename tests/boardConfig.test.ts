@@ -59,6 +59,38 @@ describe('boardConfig', () => {
     expect(optionKeys('esp8266-nodemcuv2')).not.toContain('cdcOnBoot')
   })
 
+  it('ESP8266 boards never emit FlashFreq / FlashMode (no such menus in core 3.1.2)', () => {
+    // Regression: the Studio sent eesz=4M,FlashFreq=40,FlashMode=dio,... for
+    // NodeMCU V2 and `arduino-cli board details` rejected the FQBN, so the
+    // live end-to-end compile failed on the runner (run #7, 2026-12-01).
+    // ESP8266 flash frequency/mode are fixed board properties, not menus.
+    for (const board of BOARDS) {
+      if (board.family !== 'ESP8266') continue
+      const fqbnKeys = getConfigOptionsForBoard(board)
+        .map((o) => o.fqbnKey)
+        .filter((k): k is string => k !== null)
+      expect(fqbnKeys, board.id).not.toContain('FlashFreq')
+      expect(fqbnKeys, board.id).not.toContain('FlashMode')
+      const fqbn = buildFqbnWithConfig(board.fqbn, getDefaultConfig(board))
+      expect(fqbn, board.id).not.toContain('FlashFreq')
+      expect(fqbn, board.id).not.toContain('FlashMode')
+    }
+    // Spot check on the board from the failed live test.
+    expect(
+      buildFqbnWithConfig(
+        'esp8266:esp8266:nodemcuv2',
+        getDefaultConfig(getBoardById('esp8266-nodemcuv2')!),
+      ),
+    ).toBe('esp8266:esp8266:nodemcuv2:eesz=4M,baud=115200,dbg=Disabled')
+    // A stored config still carrying those keys is rejected loudly.
+    expect(
+      validateBoardConfig(getBoardById('esp8266-nodemcuv2')!, { flashFreq: '40' }).valid,
+    ).toBe(false)
+    expect(
+      validateBoardConfig(getBoardById('esp8266-nodemcuv2')!, { flashMode: 'dio' }).valid,
+    ).toBe(false)
+  })
+
   it('rejects invalid option values and unknown/unsupported options', () => {
     const nodemcu = getBoardById('esp8266-nodemcuv2')!
     expect(validateBoardConfig(nodemcu, { flashFreq: '999' }).valid).toBe(false)
@@ -66,7 +98,9 @@ describe('boardConfig', () => {
     expect(validateBoardConfig(nodemcu, { partitionScheme: 'default' }).valid).toBe(false)
     expect(validateBoardConfig(nodemcu, { noSuchOption: 'x' }).valid).toBe(false)
     expect(validateBoardConfig(nodemcu, { psram: 'enabled' }).valid).toBe(false)
-    expect(validateBoardConfig(nodemcu, { flashFreq: '80' }).valid).toBe(true)
+    // flashFreq/flashMode have no ESP8266 menu (fixed board properties),
+    // so even a plausible value is rejected for this board now.
+    expect(validateBoardConfig(nodemcu, { flashFreq: '80' }).valid).toBe(false)
     expect(validateBoardConfig(nodemcu, {}).valid).toBe(true)
     expect(validateBoardConfig(null, {}).valid).toBe(false)
 
@@ -94,7 +128,9 @@ describe('boardConfig', () => {
     )
 
     // ESP8266 suffix, in the same stable order. Real menu keys from
-    // esp8266 core 3.1.2 boards.txt: eesz / baud / dbg, no CpuFreq.
+    // esp8266 core 3.1.2 boards.txt: eesz / baud / dbg — no CpuFreq and
+    // no FlashFreq / FlashMode menus (fixed board properties), so those
+    // options are dropped even when present in the config.
     expect(
       buildFqbnWithConfig('esp8266:esp8266:nodemcuv2', {
         flashSize: '4M1M',
@@ -103,9 +139,7 @@ describe('boardConfig', () => {
         cpuFreq: '160',
         uploadSpeed: '921600',
       }),
-    ).toBe(
-      'esp8266:esp8266:nodemcuv2:eesz=4M1M,FlashFreq=80,FlashMode=dio,baud=921600',
-    )
+    ).toBe('esp8266:esp8266:nodemcuv2:eesz=4M1M,baud=921600')
 
     // Empty config returns the base FQBN unchanged.
     expect(buildFqbnWithConfig('esp32:esp32:esp32', {})).toBe('esp32:esp32:esp32')
@@ -143,11 +177,9 @@ describe('boardConfig', () => {
       cdcOnBoot: 'cdc',
     }
 
-    // S3 -> ESP8266: shared options with matching values survive; ESP32-only
-    // options (partition, CDC) and the 8M flash size are dropped.
-    expect(getCompatibleConfig(s3, nodemcu, s3Config)).toEqual({
-      flashFreq: '80',
-    })
+    // S3 -> ESP8266: nothing survives — flashFreq has no ESP8266 menu,
+    // partition/CDC are ESP32-only, and the 8M flash size is dropped.
+    expect(getCompatibleConfig(s3, nodemcu, s3Config)).toEqual({})
 
     // S3 -> classic ESP32: partition survives, CDC is dropped (no native USB),
     // and the 8M flash size is dropped (classic board is 4 MB).
@@ -170,15 +202,16 @@ describe('boardConfig', () => {
     expect(getCompatibleConfig(s3, null, s3Config)).toEqual({})
   })
 
-  it('has sensible defaults (ESP8266 4MB/40MHz/DIO, ESP32 default partition)', () => {
-    // ESP8266 has no CpuFreq menu in the core, so no cpuFreq default.
+  it('has sensible defaults (ESP8266 4MB, ESP32 default partition)', () => {
+    // ESP8266 has no CpuFreq menu in the core, so no cpuFreq default —
+    // and no FlashFreq/FlashMode menus either (fixed board properties).
     expect(getDefaultConfig(getBoardById('esp8266-nodemcuv2')!)).toMatchObject({
       flashSize: '4M',
-      flashFreq: '40',
-      flashMode: 'dio',
       uploadSpeed: '115200',
     })
     expect(getDefaultConfig(getBoardById('esp8266-nodemcuv2')!).cpuFreq).toBeUndefined()
+    expect(getDefaultConfig(getBoardById('esp8266-nodemcuv2')!).flashFreq).toBeUndefined()
+    expect(getDefaultConfig(getBoardById('esp8266-nodemcuv2')!).flashMode).toBeUndefined()
     expect(getDefaultConfig(getBoardById('esp32-devkitc')!)).toMatchObject({
       flashSize: '4M',
       flashFreq: '80',
