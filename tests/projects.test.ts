@@ -52,14 +52,14 @@ function makeProject(overrides: Partial<SavedProject> = {}): SavedProject {
 }
 
 describe('newProject / normalizeProject', () => {
-  it('creates a project with a default main.ino and fresh timestamps', () => {
+  it('creates a project with an empty main.ino and fresh timestamps', () => {
     const p = newProject('My Project')
     expect(p.name).toBe('My Project')
     expect(p.id).toBeTruthy()
     expect(p.boardId).toBeNull()
     expect(p.files).toHaveLength(1)
     expect(p.files[0]?.name).toBe('main.ino')
-    expect(p.files[0]?.content).toContain('void setup()')
+    expect(p.files[0]?.content).toBe('')
     expect(p.createdAt).toBeGreaterThan(0)
     expect(p.updatedAt).toBe(p.createdAt)
   })
