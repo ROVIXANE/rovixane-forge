@@ -63,7 +63,7 @@ jobs:
           # Bake the live build-API origin into the frontend bundle so
           # Studio talks to the hosted API instead of relative /api/ URLs.
           # Host: Railway (trial, no card) — https://rovixane-forge-production.up.railway.app
-          VITE_API_URL: "https://rovixane-forge-production.up.railway.app"
+          VITE_API_URL: "https://gqijyhotzsrrdjyaphfd.supabase.co/functions/v1"
 
       - name: Setup Pages
         uses: actions/configure-pages@v5
