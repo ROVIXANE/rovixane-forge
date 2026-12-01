@@ -12,7 +12,7 @@
 1. **Select an ESP8266 or ESP32 board** from a rich, data-driven catalog with authentic FQBN values.
 2. **Write or upload Arduino C/C++ source code** using the Monaco Editor right in the browser.
 3. **Compile remotely using GitHub Actions** without installing the Arduino IDE, Python, or local compilers.
-4. **Download resulting firmware binaries** ready for flashing via OTA or USB.
+4. **Download resulting firmware binaries** ready for flashing via OTA or USB — either the full firmware package (.zip) or just the raw `.bin` with one click. The Forge Engine animates every build stage with sound cues (mutable from the console toolbar).
 
 ---
 
