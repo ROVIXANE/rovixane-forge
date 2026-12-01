@@ -15,7 +15,6 @@ import {
   Settings2,
   AlertTriangle,
   Terminal,
-  Loader2,
   CheckCircle2,
   SlidersHorizontal,
   Save,
@@ -141,7 +140,7 @@ export function StudioPage() {
         >
           {isCompiling ? (
             <>
-              <Loader2 size={13} className="animate-spin" />
+              <Hammer size={13} />
               <span className="hidden sm:inline">Compiling...</span>
               <span className="sm:hidden">...</span>
             </>
