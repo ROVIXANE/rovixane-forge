@@ -10,7 +10,7 @@ const DOC_SECTIONS = [
     summary: 'Start your first build with Rovixane Forge in under 5 minutes.',
     items: [
       { title: 'Select a Board', desc: 'Choose from the ESP8266 or ESP32 board catalog in Build Studio. Use the searchable dropdown to find your board by name, chip, or FQBN.' },
-      { title: 'Write Your Sketch', desc: 'The Monaco Editor opens with a default main.ino file. Write standard Arduino C/C++ code. Multiple files (.ino, .cpp, .h) are supported.' },
+      { title: 'Write Your Sketch', desc: 'The Monaco Editor opens with an empty main.ino file — no sample code is preloaded, write your own sketch. Multiple files (.ino, .cpp, .h) are supported.' },
       { title: 'Compile Firmware', desc: 'Click "Compile Firmware". Your source will be sent to the GitHub Actions remote compiler (available in Phase 2). No local toolchain needed.' },
       { title: 'Download Binary', desc: 'Once compiled, download the .bin file and flash it using esptool, Arduino IDE, or any other flashing tool.' },
     ],

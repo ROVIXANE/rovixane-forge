@@ -44,28 +44,10 @@ import { nanoid } from '../utils/nanoid'
 const API_BASE = (import.meta.env.VITE_API_URL ?? '').replace(/\/$/, '')
 const api = (path: string) => `${API_BASE}${path}`
 
-const DEFAULT_MAIN_INO = `// Rovixane Forge — Arduino Sketch
-// Board: (select a board above)
-
-// ESP32 Arduino core 4.x no longer defines LED_BUILTIN for generic
-// DevKit boards, so fall back to GPIO 2 (the usual DevKit LED pin).
-#ifndef LED_BUILTIN
-#define LED_BUILTIN 2
-#endif
-
-void setup() {
-  Serial.begin(115200);
-  Serial.println("Hello from Rovixane Forge!");
-  pinMode(LED_BUILTIN, OUTPUT);
-}
-
-void loop() {
-  digitalWrite(LED_BUILTIN, HIGH);
-  delay(1000);
-  digitalWrite(LED_BUILTIN, LOW);
-  delay(1000);
-}
-`
+// The Studio opens with an empty main.ino — no sample code is preloaded
+// (user decision 2026-12-01). The user writes their own sketch; an empty
+// primary file is rejected by build validation with a clear error.
+const DEFAULT_MAIN_INO = ''
 
 interface StudioState {
   // Board selection
