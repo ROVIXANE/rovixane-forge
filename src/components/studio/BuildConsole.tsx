@@ -1,6 +1,8 @@
 import { useRef, useEffect, useState } from 'react'
 import { useStudioStore } from '../../stores/studioStore'
+import { useSettingsStore } from '../../stores/settingsStore'
 import { ForgeEngine } from '../forge/ForgeEngine'
+import { extractPrimaryBin } from '../../utils/firmwareDownload'
 import {
   X,
   Trash2,
@@ -9,6 +11,9 @@ import {
   Check,
   RotateCw,
   Download,
+  FileDown,
+  Volume2,
+  VolumeX,
   ExternalLink,
   Cpu,
   AlertCircle,
@@ -61,13 +66,41 @@ export function BuildConsole() {
     toggleConsolePanel,
   } = useStudioStore()
   const isSmallScreen = useIsSmallScreen()
+  const soundEnabled = useSettingsStore((s) => s.settings.soundEnabled)
+  const updateSettings = useSettingsStore((s) => s.updateSettings)
 
   const bottomRef = useRef<HTMLDivElement>(null)
   const [copied, setCopied] = useState(false)
+  const [binBusy, setBinBusy] = useState(false)
+  const [binError, setBinError] = useState<string | null>(null)
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
   }, [buildLogs])
+
+  /** Download just the .bin (no nested zips): fetch the artifact, unpack
+   *  both zip layers in the browser, and save the primary firmware binary. */
+  const handleDownloadBin = async () => {
+    const artifact = artifacts[0]
+    if (!artifact || binBusy) return
+    setBinBusy(true)
+    setBinError(null)
+    try {
+      const res = await fetch(artifact.downloadUrl)
+      if (!res.ok) throw new Error(`Download failed (HTTP ${res.status}).`)
+      const { filename, blob } = await extractPrimaryBin(await res.arrayBuffer())
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = filename
+      a.click()
+      URL.revokeObjectURL(url)
+    } catch (err) {
+      setBinError(err instanceof Error ? err.message : 'Could not extract the .bin file.')
+    } finally {
+      setBinBusy(false)
+    }
+  }
 
   const handleCopyLogs = async () => {
     if (buildLogs.length === 0) return
@@ -153,6 +186,31 @@ export function BuildConsole() {
               <span>Download Firmware ({Math.round(artifacts[0].size / 1024)} KB)</span>
             </a>
           )}
+
+          {/* Direct .bin download — the raw firmware binary, no nested zips */}
+          {artifacts.length > 0 && (
+            <button
+              onClick={handleDownloadBin}
+              disabled={binBusy}
+              title={binError ?? 'Download just the .bin firmware file'}
+              className="flex items-center gap-1 btn-secondary py-1 px-2.5 text-xs disabled:opacity-50"
+            >
+              <FileDown size={11} />
+              <span>{binBusy ? 'Extracting .bin…' : 'Download .bin'}</span>
+            </button>
+          )}
+          {binError && (
+            <span className="text-[11px] font-mono text-red-400">{binError}</span>
+          )}
+
+          {/* Sound on/off for the Forge Engine cues */}
+          <button
+            onClick={() => updateSettings({ soundEnabled: !soundEnabled })}
+            className="btn-ghost p-1 text-forge-text-dim hover:text-forge-accent"
+            title={soundEnabled ? 'Mute build sounds' : 'Unmute build sounds'}
+          >
+            {soundEnabled ? <Volume2 size={12} /> : <VolumeX size={12} />}
+          </button>
 
           {/* Workflow Run link if available */}
           {workflowUrl && (

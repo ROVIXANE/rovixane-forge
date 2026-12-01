@@ -19,6 +19,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   autoSave: true,
   showLineNumbers: true,
   reducedMotion: false,
+  soundEnabled: true,
 }
 
 export const useSettingsStore = create<SettingsState>()(
