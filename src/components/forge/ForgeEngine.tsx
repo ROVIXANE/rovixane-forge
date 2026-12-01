@@ -262,6 +262,18 @@ export function ForgeEngine({
             style={{ transformOrigin: '90px 90px' }}
           />
 
+          {/* Orbiting dot on the inner ring (compilation only) */}
+          {isCompiling && (
+            <motion.g
+              initial={false}
+              animate={{ rotate: live ? 360 : 0 }}
+              transition={{ duration: 3, repeat: live ? Infinity : 0, ease: 'linear' }}
+              style={{ transformOrigin: '90px 90px' }}
+            >
+              <circle cx="90" cy="38" r="2.5" fill={color} opacity="0.9" />
+            </motion.g>
+          )}
+
           {/* Radar sweep (source analysis only): a soft wedge circling the chip */}
           {state === 'source-analysis' && (
             <motion.g
@@ -407,13 +419,35 @@ export function ForgeEngine({
             }}
           />
 
-          {/* Package indicator (packaging only): output tray under the chip */}
+          {/* Package indicator (packaging only): output tray under the chip, gently bobbing */}
           {state === 'packaging' && (
-            <g stroke={color} strokeWidth="1.5" fill="none" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M82 138 h16 v8 h-16 z" />
-              <path d="M90 138 v-6" />
-              <path d="M87 135 l3 -3 l3 3" />
-            </g>
+            <motion.g
+              initial={false}
+              animate={{ y: live ? [0, -2, 0] : 0 }}
+              transition={{ duration: 2, repeat: live ? Infinity : 0, ease: 'easeInOut' }}
+            >
+              <g stroke={color} strokeWidth="1.5" fill="none" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M82 138 h16 v8 h-16 z" />
+                <path d="M90 138 v-6" />
+                <path d="M87 135 l3 -3 l3 3" />
+              </g>
+            </motion.g>
+          )}
+
+          {/* Power-up shockwave — one expanding lime ring as the chip wakes */}
+          {state === 'power-activation' && live && (
+            <motion.circle
+              cx="90"
+              cy="90"
+              r="52"
+              stroke="#a8ff00"
+              strokeWidth="1.5"
+              fill="none"
+              initial={{ scale: 1, opacity: 0.5 }}
+              animate={{ scale: 1.35, opacity: 0 }}
+              transition={{ duration: 0.8, ease: 'easeOut' }}
+              style={{ transformOrigin: '90px 90px' }}
+            />
           )}
 
           {/* Success pulse — one expanding lime ring, then stillness */}
@@ -431,6 +465,22 @@ export function ForgeEngine({
               style={{ transformOrigin: '90px 90px' }}
             />
           )}
+
+          {/* Success particle burst — eight lime sparks fly out once, then fade */}
+          {isSuccess && live &&
+            TRACE_ANGLES.map((angle, i) => {
+              const p = polar(90, 90, 68, angle)
+              return (
+                <motion.circle
+                  key={i}
+                  r="2"
+                  fill="#a8ff00"
+                  initial={false}
+                  animate={{ cx: [90, p.x], cy: [90, p.y], opacity: [1, 0] }}
+                  transition={{ duration: 0.9, delay: 0.1 + i * 0.05, ease: 'easeOut' }}
+                />
+              )
+            })}
 
           {/* Success checkmark */}
           {isSuccess && (

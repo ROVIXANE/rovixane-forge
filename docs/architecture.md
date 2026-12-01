@@ -74,7 +74,15 @@ GitHub Pages (static frontend)            Any small host (Node server)
   fake percentages, no invented activity. Reduced motion (system or app
   setting) and off-screen/hidden-tab render a static frame; no infinite
   loops when idle, failed, or done. On phones the Studio toolbar wraps so
-  the board selector gets its own full-width row.
+  the board selector gets its own full-width row. Power-up adds a shockwave
+  ring, success adds a one-shot particle burst, compilation has an orbiting
+  dot, and packaging gently bobs. Build sounds (`src/utils/forgeSound.ts`,
+  synthesized WebAudio — no audio files) play on state changes after BUILD
+  is pressed; the speaker toggle in the console toolbar flips the persisted
+  `soundEnabled` setting. The console toolbar also offers a direct
+  "Download .bin" button (`src/utils/firmwareDownload.ts`): it unpacks the
+  nested artifact zip in the browser and saves the primary firmware binary
+  (merged image first, then the app binary) — no unzipping twice by hand.
 
 ## Build API (`server/index.js`)
 

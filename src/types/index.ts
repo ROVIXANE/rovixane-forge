@@ -115,6 +115,8 @@ export interface AppSettings {
   autoSave: boolean
   showLineNumbers: boolean
   reducedMotion: boolean
+  /** Build sounds (Forge Engine cues). On by default; toggle in the Studio. */
+  soundEnabled: boolean
 }
 
 // Animation state types

@@ -1,5 +1,7 @@
 import { useState, useEffect, useRef } from 'react'
 import { useStudioStore } from '../stores/studioStore'
+import { useSettingsStore } from '../stores/settingsStore'
+import { playForgeSound } from '../utils/forgeSound'
 import { BoardSelector } from '../components/studio/BoardSelector'
 import { BoardConfigPanel } from '../components/studio/BoardConfigPanel'
 import { FileTabBar } from '../components/studio/FileTabBar'
@@ -32,6 +34,7 @@ export function StudioPage() {
     compileFirmware,
     buildStatus,
     buildStage,
+    animationState,
     consolePanelOpen,
     toggleConsolePanel,
     backendConfigured,
@@ -70,6 +73,17 @@ export function StudioPage() {
     return () => clearTimeout(t)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [files, boardConfig, projectName, currentProjectId])
+
+  // Forge Engine sounds — played when the engine changes state after BUILD
+  // is pressed. Lives here (always mounted) so the cues play even while
+  // the console panel is closed. Skips the initial render (idle → idle).
+  const soundEnabled = useSettingsStore((s) => s.settings.soundEnabled)
+  const prevAnimationState = useRef(animationState)
+  useEffect(() => {
+    if (prevAnimationState.current === animationState) return
+    prevAnimationState.current = animationState
+    if (soundEnabled && animationState !== 'idle') playForgeSound(animationState)
+  }, [animationState, soundEnabled])
 
   const toggleSidePanel = (panel: SidePanel) => {
     setSidePanel((prev) => (prev === panel ? null : panel))
