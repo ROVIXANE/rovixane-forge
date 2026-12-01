@@ -61,6 +61,20 @@ GitHub Pages (static frontend)            Any small host (Node server)
 - `src/utils/libraryDetection.ts` — comment-aware `#include` scan → Arduino
   Library Registry names. Core headers are never installed; unknown headers
   are reported, never guessed.
+- `src/components/forge/ForgeEngine.tsx` — the Forge Engine, the signature
+  cinematic microchip/circuit animation in the Build Console, driven ONLY by
+  genuine compiler events (the store's `animationState`, which mirrors the
+  backend's live stage). States: idle, power-activation (traces light
+  sequentially, energy pulses travel into the chip), source-analysis (radar
+  sweep during local validation), dependency-resolution (nodes light in turn;
+  the sublabel shows only the real detected-library count), compilation
+  (harder core glow, faster particles), packaging (only when the backend
+  reports it), success (one lime pulse, `BUILD SUCCESS` + the real artifact
+  name/size), failure (motion stops, the actual failed stage + Retry). No
+  fake percentages, no invented activity. Reduced motion (system or app
+  setting) and off-screen/hidden-tab render a static frame; no infinite
+  loops when idle, failed, or done. On phones the Studio toolbar wraps so
+  the board selector gets its own full-width row.
 
 ## Build API (`server/index.js`)
 
