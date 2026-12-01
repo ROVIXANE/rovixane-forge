@@ -385,10 +385,19 @@ export function validateBuildRequest(request, resolveBoard) {
     }
     sanitizedLibraries = []
     for (const lib of req.libraries) {
-      if (typeof lib !== 'string' || !/^[a-zA-Z0-9_\- @./]{1,64}$/.test(lib.trim())) {
+      // Registry-style names only: letters/digits/space/_/- plus an optional
+      // "@version" suffix. Slashes, dots at the start, colons and every shell
+      // metacharacter are rejected, so a library name can never be a URL, a
+      // path, or a command-injection vector (see PHASE-3B-AUDIT.md S4).
+      const name = typeof lib === 'string' ? lib.trim() : ''
+      if (
+        name.length === 0 ||
+        name.length > 64 ||
+        !/^[A-Za-z0-9][A-Za-z0-9 _\-]*(@[0-9][A-Za-z0-9.\-]*)?$/.test(name)
+      ) {
         return { valid: false, error: `Invalid library name "${lib}".`, code: 'INVALID_LIBRARY_NAME' }
       }
-      sanitizedLibraries.push(lib.trim())
+      sanitizedLibraries.push(name)
     }
   }
 

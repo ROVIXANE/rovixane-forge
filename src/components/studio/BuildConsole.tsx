@@ -70,6 +70,23 @@ export function BuildConsole() {
     }
   }
 
+  const handleDownloadLogs = () => {
+    if (buildLogs.length === 0) return
+    const formatted = buildLogs
+      .map(
+        (l) =>
+          `${l.timestamp.toLocaleTimeString('en', { hour12: false })} ${LEVEL_PREFIX[l.level]} ${l.message}`
+      )
+      .join('\n')
+    const blob = new Blob([formatted], { type: 'text/plain' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `rovixane-forge-build-${new Date().toISOString().replace(/[:.]/g, '-')}.log`
+    a.click()
+    URL.revokeObjectURL(url)
+  }
+
   const isBuilding = buildStatus === 'compiling' || buildStatus === 'queued'
 
   return (
@@ -94,14 +111,16 @@ export function BuildConsole() {
               className={`text-[10px] font-mono uppercase px-2 py-0.5 rounded-full border flex items-center gap-1 ${
                 buildStatus === 'success'
                   ? 'bg-forge-accent/10 border-forge-accent/30 text-forge-accent'
-                  : buildStatus === 'failure'
-                  ? 'bg-red-500/10 border-red-500/30 text-red-400'
-                  : 'bg-blue-500/10 border-blue-500/30 text-blue-400'
+                  : buildStatus === 'failed'
+                    ? 'bg-red-500/10 border-red-500/30 text-red-400'
+                    : buildStatus === 'cancelled'
+                      ? 'bg-yellow-500/10 border-yellow-500/30 text-yellow-400'
+                      : 'bg-blue-500/10 border-blue-500/30 text-blue-400'
               }`}
             >
               {isBuilding && <Loader2 size={10} className="animate-spin" />}
               {buildStatus === 'success' && <CheckCircle2 size={10} />}
-              {buildStatus === 'failure' && <AlertCircle size={10} />}
+              {buildStatus === 'failed' && <AlertCircle size={10} />}
               {buildStage}
             </span>
           )}
@@ -135,8 +154,8 @@ export function BuildConsole() {
             </a>
           )}
 
-          {/* Retry on failure */}
-          {buildStatus === 'failure' && (
+          {/* Retry on failure or cancellation */}
+          {(buildStatus === 'failed' || buildStatus === 'cancelled') && (
             <button
               onClick={() => compileFirmware()}
               className="btn-secondary py-0.5 px-2 text-xs flex items-center gap-1"
@@ -146,6 +165,16 @@ export function BuildConsole() {
               <span>Retry</span>
             </button>
           )}
+
+          {/* Download Logs */}
+          <button
+            onClick={handleDownloadLogs}
+            disabled={buildLogs.length === 0}
+            className="btn-ghost p-1 text-forge-text-dim hover:text-forge-text disabled:opacity-30"
+            title="Download console logs (.log)"
+          >
+            <Download size={12} />
+          </button>
 
           {/* Copy Logs */}
           <button

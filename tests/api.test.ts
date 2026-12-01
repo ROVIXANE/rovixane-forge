@@ -23,7 +23,7 @@ describe('Backend API Dispatch Endpoints', () => {
     const data = await res.json()
     expect(data.status).toBeDefined()
     expect(data.runner).toBe('github-actions')
-    expect(data.version).toContain('phase2')
+    expect(data.version).toContain('phase3b')
   })
 
   it('POST /api/build rejects malformed JSON', async () => {

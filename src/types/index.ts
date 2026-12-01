@@ -50,7 +50,8 @@ export type BuildStatus =
   | 'resolving'
   | 'compiling'
   | 'success'
-  | 'failure'
+  | 'failed'
+  | 'cancelled'
 
 export interface BuildLogEntry {
   id: string

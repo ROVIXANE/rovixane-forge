@@ -377,7 +377,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
 
     // 1. Board check
     if (!selectedBoard) {
-      set({ consolePanelOpen: true, animationState: 'failure', buildStatus: 'failure', buildStage: 'validating' })
+      set({ consolePanelOpen: true, animationState: 'failure', buildStatus: 'failed', buildStage: 'validating' })
       appendLog('error', '━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━')
       appendLog('error', '  Compilation Blocked: No Target Board Selected')
       appendLog('error', '━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━')
@@ -387,7 +387,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
 
     if (!isBoardCompilationSupported(selectedBoard)) {
       const reason = getCompilationBlockReason(selectedBoard)
-      set({ consolePanelOpen: true, animationState: 'failure', buildStatus: 'failure', buildStage: 'validating' })
+      set({ consolePanelOpen: true, animationState: 'failure', buildStatus: 'failed', buildStage: 'validating' })
       appendLog('error', '━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━')
       appendLog('error', `  Compilation Blocked: ${selectedBoard.name}`)
       appendLog('error', '━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━')
@@ -399,7 +399,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     // 1b. Board config validation + effective FQBN (verified suffixes only)
     const configCheck = validateBoardConfig(selectedBoard, boardConfig)
     if (!configCheck.valid) {
-      set({ consolePanelOpen: true, animationState: 'failure', buildStatus: 'failure', buildStage: 'validating' })
+      set({ consolePanelOpen: true, animationState: 'failure', buildStatus: 'failed', buildStage: 'validating' })
       appendLog('error', `  Board configuration invalid: ${configCheck.error}`)
       return
     }
@@ -431,7 +431,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
 
     const validation = validateBuildRequest(buildPayload)
     if (!validation.valid) {
-      set({ consolePanelOpen: true, animationState: 'failure', buildStatus: 'failure', buildStage: 'validating' })
+      set({ consolePanelOpen: true, animationState: 'failure', buildStatus: 'failed', buildStage: 'validating' })
       appendLog('error', '━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━')
       appendLog('error', '  Sketch Validation Failed')
       appendLog('error', '━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━')
@@ -496,7 +496,16 @@ export const useStudioStore = create<StudioState>((set, get) => ({
           return
         }
 
-        set({ buildStatus: 'failure', buildStage: 'failure', animationState: 'failure' })
+        if (data.code === 'RATE_LIMITED' || data.code === 'QUEUE_FULL') {
+          set({ buildStatus: 'idle', buildStage: 'idle', animationState: 'idle' })
+          appendLog('warn', '')
+          appendLog('warn', `  [!] ${data.error || 'Too many builds right now.'}`)
+          appendLog('info', '  The build was not dispatched. Wait a few minutes and retry.')
+          appendLog('info', '  (The public compiler limits how often one address can start builds, so one user cannot flood the shared runners.)')
+          return
+        }
+
+        set({ buildStatus: 'failed', buildStage: 'failed', animationState: 'failure' })
         appendLog('error', `Build dispatch error: ${data.error || 'Server error'}`)
         return
       }
@@ -533,8 +542,19 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     pollingTimer = setInterval(async () => {
       pollCount++
       try {
-        // Poll status
-        const statusRes = await fetch(`/api/build/${buildId}/status`)
+        // Poll status (canonical route; the server maps the workflow run to
+        // the spec states: queued/preparing/resolving_dependencies/compiling/
+        // packaging/success/failed/cancelled).
+        const statusRes = await fetch(`/api/build/${buildId}`)
+        if (statusRes.status === 404) {
+          if (pollingTimer) {
+            clearInterval(pollingTimer)
+            pollingTimer = null
+          }
+          set({ buildStatus: 'failed', buildStage: 'failed', animationState: 'failure' })
+          appendLog('error', 'Build not found on the server (it may have expired). Retry the build.')
+          return
+        }
         if (statusRes.ok) {
           const statusData = await statusRes.json()
 
@@ -542,11 +562,28 @@ export const useStudioStore = create<StudioState>((set, get) => ({
             set({ workflowUrl: statusData.htmlUrl })
           }
 
-          if (statusData.status === 'compiling') {
+          // Map the server's live stage onto the console. Unknown/legacy
+          // values are treated as "still working" rather than invented.
+          const liveStatus: string = statusData.status
+          const liveStage: string = statusData.stage || liveStatus
+          if (
+            liveStatus === 'compiling' ||
+            liveStatus === 'preparing' ||
+            liveStatus === 'resolving_dependencies' ||
+            liveStatus === 'packaging' ||
+            liveStatus === 'queued'
+          ) {
             set({
-              buildStatus: 'compiling',
-              buildStage: 'compiling',
-              animationState: 'compilation',
+              buildStatus: liveStatus === 'queued' ? 'queued' : 'compiling',
+              buildStage: (liveStage === 'failure' ? 'failed' : liveStage) as BuildStage,
+              animationState:
+                liveStatus === 'resolving_dependencies'
+                  ? 'dependency-resolution'
+                  : liveStatus === 'packaging'
+                    ? 'compilation'
+                    : liveStatus === 'compiling'
+                      ? 'compilation'
+                      : 'power-activation',
             })
           } else if (statusData.status === 'success') {
             if (pollingTimer) {
@@ -567,19 +604,31 @@ export const useStudioStore = create<StudioState>((set, get) => ({
               appendLog('info', '  Download firmware binary using the button below.')
             }
             return
-          } else if (statusData.status === 'failure') {
+          } else if (statusData.status === 'failed' || statusData.status === 'failure') {
             if (pollingTimer) {
               clearInterval(pollingTimer)
               pollingTimer = null
             }
             set({
-              buildStatus: 'failure',
-              buildStage: 'failure',
+              buildStatus: 'failed',
+              buildStage: 'failed',
               animationState: 'failure',
             })
             appendLog('error', '━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━')
             appendLog('error', '  Firmware Compilation Failed on Runner')
             appendLog('error', '━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━')
+            return
+          } else if (statusData.status === 'cancelled') {
+            if (pollingTimer) {
+              clearInterval(pollingTimer)
+              pollingTimer = null
+            }
+            set({
+              buildStatus: 'cancelled',
+              buildStage: 'cancelled',
+              animationState: 'idle',
+            })
+            appendLog('warn', 'Build cancelled.')
             return
           }
         }
@@ -606,20 +655,28 @@ export const useStudioStore = create<StudioState>((set, get) => ({
           clearInterval(pollingTimer)
           pollingTimer = null
         }
-        set({ buildStatus: 'failure', buildStage: 'failure', animationState: 'failure' })
+        set({ buildStatus: 'failed', buildStage: 'failed', animationState: 'failure' })
         appendLog('error', 'Build polling timed out after 8 minutes.')
       }
     }, 2500)
   },
 
   cancelBuild: () => {
+    const { activeBuildId } = get()
     if (pollingTimer) {
       clearInterval(pollingTimer)
       pollingTimer = null
     }
+    // Tell the server to cancel the workflow run too; if that fails (or
+    // there is no backend), stopping the poll is still a local cancel.
+    if (activeBuildId) {
+      fetch(`/api/build/${activeBuildId}/cancel`, { method: 'POST' }).catch(() => {
+        // Best effort — the run may already be finished or unreachable.
+      })
+    }
     set({
-      buildStatus: 'idle',
-      buildStage: 'idle',
+      buildStatus: 'cancelled',
+      buildStage: 'cancelled',
       animationState: 'idle',
       activeBuildId: null,
     })

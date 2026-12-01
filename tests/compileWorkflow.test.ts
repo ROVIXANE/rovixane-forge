@@ -45,4 +45,25 @@ describe('Compile workflow packaging', () => {
     expect(uploadStep).not.toMatch(/\/output\/\s*$/m)
     expect(uploadStep).toContain('if-no-files-found: error')
   })
+
+  it('names every run after its build id so the API can match runs exactly', () => {
+    expect(workflow).toContain('run-name: forge-')
+    expect(workflow).toContain('github.event.inputs.build_id')
+  })
+
+  it('installs a pinned, checksum-verified Arduino CLI instead of curl | sh', () => {
+    const installStep = workflow.split('Install Arduino CLI')[1].split('- name:')[0]
+    expect(installStep).toContain("ARDUINO_CLI_VERSION: '1.3.1'")
+    expect(installStep).toContain('sha256sum -c -')
+    expect(installStep).toContain('arduino-cli_${ARDUINO_CLI_VERSION}_Linux_64bit.tar.gz')
+    expect(installStep).not.toContain('install.sh | sh')
+    expect(installStep).not.toContain('curl -fsSL https://raw.githubusercontent.com/arduino/arduino-cli/master/install.sh')
+  })
+
+  it('cleans up the build workspace after upload, even on failure', () => {
+    const cleanupStep = workflow.split('Clean Up Build Workspace')[1]
+    expect(cleanupStep).toContain('if: always()')
+    expect(cleanupStep).toContain('rm -rf "build-')
+    expect(cleanupStep).toContain('rm -f build-payload.json')
+  })
 })

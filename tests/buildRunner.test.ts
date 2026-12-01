@@ -1,9 +1,90 @@
 import { describe, it, expect } from 'vitest'
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import crypto from 'node:crypto'
+import { spawnSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
+
+const runnerPath = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  '../compiler/build-runner.js',
+)
+
+/** Run the build runner against a payload; returns { status, output }. */
+function runRunner(payload: unknown) {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'forge-runner-test-'))
+  const payloadPath = path.join(tmp, 'payload.json')
+  fs.writeFileSync(payloadPath, JSON.stringify(payload), 'utf8')
+  const result = spawnSync(process.execPath, [runnerPath, payloadPath], {
+    cwd: tmp,
+    encoding: 'utf8',
+    timeout: 15000,
+  })
+  const output = `${result.stdout || ''}\n${result.stderr || ''}`
+  fs.rmSync(tmp, { recursive: true, force: true })
+  return { status: result.status, output }
+}
+
+const basePayload = {
+  buildId: 'runner-test-01',
+  boardId: 'esp8266-nodemcuv2',
+  fqbn: 'esp8266:esp8266:nodemcuv2',
+  files: [{ name: 'Blink.ino', content: 'void setup() {} void loop() {}' }],
+  libraries: [],
+}
 
 describe('Compiler Build Runner & Artifact Packaging Logic', () => {
+  it('rejects a forged FQBN suffix before touching the compiler', () => {
+    const { status, output } = runRunner({
+      ...basePayload,
+      fqbn: 'esp8266:esp8266:nodemcuv2:eesz=99M',
+    })
+    expect(status).toBe(1)
+    expect(output).toContain('failed validation')
+    expect(output).toContain('INVALID_BOARD')
+  })
+
+  it('rejects a library name that is a URL before touching the compiler', () => {
+    const { status, output } = runRunner({
+      ...basePayload,
+      libraries: ['https://evil.example/x'],
+    })
+    expect(status).toBe(1)
+    expect(output).toContain('failed validation')
+    expect(output).toContain('INVALID_LIBRARY_NAME')
+  })
+
+  it('rejects an unverified board before touching the compiler', () => {
+    const { status, output } = runRunner({
+      ...basePayload,
+      boardId: 'esp32-nano',
+      fqbn: 'arduino:esp32:nano_nora',
+    })
+    expect(status).toBe(1)
+    expect(output).toContain('failed validation')
+    expect(output).toContain('UNVERIFIED_BOARD')
+  })
+
+  it('rejects a path-traversal filename before touching the compiler', () => {
+    const { status, output } = runRunner({
+      ...basePayload,
+      files: [{ name: '../evil.ino', content: 'void setup() {} void loop() {}' }],
+    })
+    expect(status).toBe(1)
+    expect(output).toContain('failed validation')
+    expect(output).toContain('INVALID_FILENAME')
+  })
+
+  it('rejects a payload with no .ino entry point', () => {
+    const { status, output } = runRunner({
+      ...basePayload,
+      files: [{ name: 'helper.h', content: '#pragma once\n' }],
+    })
+    expect(status).toBe(1)
+    expect(output).toContain('failed validation')
+    expect(output).toContain('NO_SKETCH_ENTRY')
+  })
   it('correctly maps binary output types and flash offsets for ESP8266', () => {
     const filename = 'main.ino.bin'
     const family = 'ESP8266'
