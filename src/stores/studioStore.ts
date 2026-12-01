@@ -37,6 +37,13 @@ import {
 import { validateBuildRequest } from '../utils/buildValidation'
 import { nanoid } from '../utils/nanoid'
 
+// API base for the build backend. Empty by default, so the Pages site keeps
+// using relative `/api/...` URLs (same-origin / Vite dev proxy). Set
+// `VITE_API_URL=https://<api-host>` at Pages build time to point the Studio
+// at a separately hosted API server — no code change needed then.
+const API_BASE = (import.meta.env.VITE_API_URL ?? '').replace(/\/$/, '')
+const api = (path: string) => `${API_BASE}${path}`
+
 const DEFAULT_MAIN_INO = `// Rovixane Forge — Arduino Sketch
 // Board: (select a board above)
 
@@ -354,7 +361,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
 
   checkBackendHealth: async () => {
     try {
-      const res = await fetch('/api/health')
+      const res = await fetch(api('/api/health'))
       if (res.ok) {
         const data = await res.json()
         set({ backendConfigured: Boolean(data.backendConfigured) })
@@ -467,7 +474,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     // 4. Submit to build API
     let dispatchSuccess = false
     try {
-      const res = await fetch('/api/build', {
+      const res = await fetch(api('/api/build'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(validation.sanitizedRequest),
@@ -545,7 +552,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         // Poll status (canonical route; the server maps the workflow run to
         // the spec states: queued/preparing/resolving_dependencies/compiling/
         // packaging/success/failed/cancelled).
-        const statusRes = await fetch(`/api/build/${buildId}`)
+        const statusRes = await fetch(api(`/api/build/${buildId}`))
         if (statusRes.status === 404) {
           if (pollingTimer) {
             clearInterval(pollingTimer)
@@ -594,7 +601,13 @@ export const useStudioStore = create<StudioState>((set, get) => ({
               buildStatus: 'success',
               buildStage: 'success',
               animationState: 'success',
-              artifacts: statusData.artifacts || [],
+              // The server returns relative download URLs; prefix them with
+              // the API base so Download works when the API is hosted apart
+              // from the Pages frontend. No-op when API_BASE is empty.
+              artifacts: (statusData.artifacts || []).map((a: BuildArtifactItem) => ({
+                ...a,
+                downloadUrl: a.downloadUrl.startsWith('/') ? api(a.downloadUrl) : a.downloadUrl,
+              })),
             })
             appendLog('success', '━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━')
             appendLog('success', '  Firmware Compilation Successful!')
@@ -634,7 +647,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         }
 
         // Poll logs
-        const logsRes = await fetch(`/api/build/${buildId}/logs`)
+        const logsRes = await fetch(api(`/api/build/${buildId}/logs`))
         if (logsRes.ok) {
           const logsData = await logsRes.json()
           if (logsData.logs && logsData.logs.length > lastLogCount) {
@@ -670,7 +683,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     // Tell the server to cancel the workflow run too; if that fails (or
     // there is no backend), stopping the poll is still a local cancel.
     if (activeBuildId) {
-      fetch(`/api/build/${activeBuildId}/cancel`, { method: 'POST' }).catch(() => {
+      fetch(api(`/api/build/${activeBuildId}/cancel`), { method: 'POST' }).catch(() => {
         // Best effort — the run may already be finished or unreachable.
       })
     }
