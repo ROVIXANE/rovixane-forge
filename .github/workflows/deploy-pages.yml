@@ -60,6 +60,10 @@ jobs:
         env:
           # vite.config.ts uses this to set base '/rovixane-forge/'
           GITHUB_PAGES: "true"
+          # Bake the live build-API origin into the frontend bundle so
+          # Studio talks to the hosted API instead of relative /api/ URLs.
+          # Host: Railway (trial, no card) — https://rovixane-forge-production.up.railway.app
+          VITE_API_URL: "https://rovixane-forge-production.up.railway.app"
 
       - name: Setup Pages
         uses: actions/configure-pages@v5
